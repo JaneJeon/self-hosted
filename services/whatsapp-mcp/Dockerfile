@@ -8,13 +8,14 @@ RUN git init /src \
     && git -C /src checkout --detach FETCH_HEAD \
     && test "$(git -C /src rev-parse HEAD)" = "$WHATSAPP_REF"
 
-FROM golang:1.25-alpine3.23 AS builder
+FROM golang:1.26-alpine3.23 AS builder
 
 RUN apk add --no-cache gcc musl-dev gcompat
 WORKDIR /src
-COPY --from=source /src/src/go.mod /src/src/go.sum ./
-RUN go mod download
 COPY --from=source /src/src ./
+# Keep GOWA's MCP tool interface while updating the WhatsApp Web client.
+RUN go get go.mau.fi/whatsmeow@v0.0.0-20261124172153-494ae5d707ac \
+    && go mod download
 COPY mcp-result-compat.go mcp-result-compat_test.go ./ui/mcp/
 RUN sed -i 's/mcp.NewToolResultStructured(/newStructuredResult(/g' \
     ui/mcp/query.go ui/mcp/app.go ui/mcp/group.go \
