@@ -153,6 +153,40 @@ routes:
         rules:
           - 'jwt.sub == "${MCP_ALLOWED_SUB}" && "mcp-use" in jwt.realm_access.roles'
 
+  - name: nextcloud
+    matches:
+      - path:
+          exact: /nextcloud
+      - path:
+          pathPrefix: /.well-known/oauth-protected-resource/nextcloud
+    backends:
+      - mcp:
+          statefulMode: stateless
+          targets:
+            - name: nextcloud
+              mcp:
+                host: ${NEXTCLOUD_MCP_URL}
+              policies:
+                requestHeaderModifier:
+                  remove:
+                    - authorization
+    policies:
+      mcpAuthentication:
+        mode: strict
+        issuer: ${OIDC_ISSUER}
+        audiences: [https://mcp.janejeon.dev]
+        jwks:
+          url: ${OIDC_JWKS_URL}
+        jwtValidationOptions:
+          requiredClaims: [exp, iss, aud, sub]
+        resourceMetadata:
+          resource: https://mcp.janejeon.dev/nextcloud
+          scopesSupported: [openid, offline_access]
+          bearerMethodsSupported: [header]
+      authorization:
+        rules:
+          - 'jwt.sub == "${MCP_ALLOWED_SUB}" && "mcp-use" in jwt.realm_access.roles'
+
   - name: identity-public
     matches:
       - path:

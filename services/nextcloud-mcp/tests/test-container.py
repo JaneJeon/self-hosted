@@ -24,6 +24,15 @@ EXPECTED = {
 
 
 class DAVFixture(http.server.BaseHTTPRequestHandler):
+    queries = []
+
+    def reply(self, body):
+        self.send_response(207)
+        self.send_header("Content-Type", "application/xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_PROPFIND(self):
         body = b"""<?xml version="1.0" encoding="utf-8"?>
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
@@ -33,11 +42,36 @@ class DAVFixture(http.server.BaseHTTPRequestHandler):
   <c:supported-calendar-component-set><c:comp name="VEVENT"/><c:comp name="VTODO"/></c:supported-calendar-component-set>
  </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
 </d:multistatus>"""
-        self.send_response(207)
-        self.send_header("Content-Type", "application/xml")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        self.reply(body)
+
+    def do_REPORT(self):
+        query = self.rfile.read(int(self.headers["Content-Length"]))
+        if b"VTODO" in query:
+            component = "VTODO"
+            props = "DUE:20261204T170000Z\r\nSUMMARY:Fixture task\r\n"
+        else:
+            component = "VEVENT"
+            props = (
+                "DTSTART:20261204T170000Z\r\nDTEND:20261204T173000Z\r\n"
+                "SUMMARY:Fixture event\r\n"
+            )
+        self.queries.append(component)
+        calendar = (
+            f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:{component}\r\n"
+            f"UID:sample-{component}\r\nDTSTAMP:20261201T000000Z\r\n"
+            f"{props}END:{component}\r\nEND:VCALENDAR\r\n"
+        )
+        self.reply(
+            f"""<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+ <d:response><d:href>/calendar/sample-{component}.ics</d:href>
+ <d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>{calendar}</c:calendar-data>
+ </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
+</d:multistatus>""".encode()
+        )
+
+    def do_DELETE(self):
+        self.queries.append("DELETE")
+        self.send_error(405)
 
     def log_message(self, *args):
         pass
@@ -151,9 +185,34 @@ try:
     assert not read.get("isError"), read
     assert read.get("structuredContent") and read.get("content"), read
     assert "Fixture calendar" in json.dumps(read), read
-    result = request("tools/call", {"name": "delete_event", "arguments": {}}, 3)
+    for ident, tool, field, title in (
+        (5, "list_events", "events", "Fixture event"),
+        (6, "list_tasks", "tasks", "Fixture task"),
+    ):
+        read = request(
+            "tools/call",
+            {
+                "name": tool,
+                "arguments": {
+                    "from": "2026-12-03T00:00:00Z",
+                    "to": "2026-12-06T00:00:00Z",
+                },
+            },
+            ident,
+        )["result"]
+        assert not read.get("isError"), read
+        assert read["structuredContent"][field][0]["summary"] == title, read
+    assert {"VEVENT", "VTODO"} <= set(DAVFixture.queries)
+    result = request(
+        "tools/call",
+        {"name": "delete_event", "arguments": {"id": "fixture"}},
+        7,
+    )
     assert "error" in result or result.get("result", {}).get("isError"), result
-    print("PASS: /ping, seven read tools, native fixture read, and delete rejection")
+    assert "DELETE" not in DAVFixture.queries
+    print(
+        "PASS: /ping, seven read tools, calendar, event and task reads, and delete rejection"
+    )
 finally:
     subprocess.run(
         ["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, check=False
