@@ -1,0 +1,27 @@
+name: Nextcloud MCP
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - services/nextcloud-mcp/**
+      - .github/workflows/nextcloud-mcp.yml
+  push:
+    branches: [master]
+    paths:
+      - services/nextcloud-mcp/**
+      - .github/workflows/nextcloud-mcp.yml
+
+permissions:
+  contents: read
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Build the production image
+        run: docker build --platform linux/amd64 -t nextcloud-mcp:test services/nextcloud-mcp
+      - name: Verify tool discovery and read-only behavior
+        run: python3 services/nextcloud-mcp/tests/test-container.py
