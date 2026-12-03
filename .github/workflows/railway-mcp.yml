@@ -29,8 +29,10 @@ jobs:
     uses: ./.github/workflows/whatsapp-trial.yml
   ebay:
     uses: ./.github/workflows/ebay-mcp.yml
+  nextcloud:
+    uses: ./.github/workflows/nextcloud-mcp.yml
   apply:
-    needs: [backup, transport, query-policy, ebay]
+    needs: [backup, transport, query-policy, ebay, nextcloud]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     env:

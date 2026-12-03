@@ -188,6 +188,29 @@ export default defineRailway(() => {
     }
   })
 
+  const nextcloud = service('Nextcloud MCP', {
+    build: {
+      builder: 'RAILPACK',
+      buildEnvironment: 'V3',
+      watchPatterns: ['/services/nextcloud-mcp/**']
+    },
+    deploy: { restartPolicyType: 'ALWAYS' },
+    source: github('JaneJeon/self-hosted', {
+      branch: 'master',
+      checkSuites: true,
+      rootDirectory: '/services/nextcloud-mcp'
+    }),
+    healthcheck: '/ping',
+    healthcheckTimeout: 180,
+    replicas: { 'us-west2': 1 },
+    env: {
+      PORT: '8080',
+      MCP_URL: 'http://${{RAILWAY_PRIVATE_DOMAIN}}:8080/mcp',
+      CALDAV_USERNAME: 'admin',
+      CALDAV_PASSWORD: preserve()
+    }
+  })
+
   const gateway = service('agentgateway', {
     build: {
       builder: 'RAILPACK',
@@ -209,6 +232,7 @@ export default defineRailway(() => {
       KEYCLOAK_HOST: identity.env.PRIVATE_HOST,
       KEYCLOAK_MCP_URL: identityMcp.env.MCP_URL,
       EBAY_MCP_URL: ebay.env.MCP_URL,
+      NEXTCLOUD_MCP_URL: nextcloud.env.MCP_URL,
       MCP_ALLOWED_SUB: preserve(),
       AUTH0_ISSUER: preserve(),
       AUTH0_JWKS_URL: preserve(),
@@ -225,6 +249,7 @@ export default defineRailway(() => {
       identity,
       identityMcp,
       ebay,
+      nextcloud,
       adminNetwork,
       adminRouterData,
       telegramData,
