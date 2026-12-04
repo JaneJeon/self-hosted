@@ -8,7 +8,7 @@ RUN git init /src \
     && git -C /src checkout --detach FETCH_HEAD \
     && test "$(git -C /src rev-parse HEAD)" = "$TELEGRAM_REF"
 
-FROM python:3.13-alpine
+FROM python:3.15-alpine
 
 RUN apk add --no-cache nodejs npm su-exec \
     && pip install --no-cache-dir uv==0.12.13 \
