@@ -8,7 +8,7 @@ RUN git init /src \
     && git -C /src checkout --detach FETCH_HEAD \
     && test "$(git -C /src rev-parse HEAD)" = "$WHATSAPP_REF"
 
-FROM golang:1.26-alpine3.23 AS builder
+FROM golang:1.27-alpine3.23 AS builder
 
 RUN apk add --no-cache gcc musl-dev gcompat
 WORKDIR /src
