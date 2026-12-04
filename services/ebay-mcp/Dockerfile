@@ -1,4 +1,4 @@
-FROM node:24-alpine AS build
+FROM node:26-alpine AS build
 
 RUN apk add --no-cache git
 ARG EBAY_REF=124d5535fd5b8d8b089081e533343d2212557013
@@ -18,7 +18,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
     && npm run build \
     && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
-FROM node:24-alpine
+FROM node:26-alpine
 
 RUN npm install --global --ignore-scripts --no-audit --no-fund mcp-proxy@6.7.19
 WORKDIR /app
