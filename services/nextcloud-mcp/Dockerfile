@@ -1,4 +1,4 @@
-FROM node:24-alpine
+FROM node:26-alpine
 
 RUN npm install --global --ignore-scripts --no-audit --no-fund \
     @ni-c/caldav-mcp@0.2.1 mcp-proxy@6.7.19
