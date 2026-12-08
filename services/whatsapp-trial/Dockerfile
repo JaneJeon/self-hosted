@@ -8,7 +8,7 @@ RUN git init /src \
     && test "$(git -C /src rev-parse HEAD)" = "$WHATSAPP_REF"
 
 FROM ghcr.io/astral-sh/uv:0.12.13 AS uv-source
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates gosu \
     && rm -rf /var/lib/apt/lists/* \
