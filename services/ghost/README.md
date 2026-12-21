@@ -2,6 +2,16 @@
 
 `config.json` supplies the shared application settings. Railway runtime
 variables supply the public URL, MySQL connection, and SMTP credentials.
+
+The SMTP password is a Fastmail app password named Ghost. Its source of truth
+is `.env.template` (1Password item `Ghost Fastmail SMTP App Password`). After
+`swarp secrets refresh`, push it to Railway without the value entering argv:
+
+```bash
+cd services/ghost
+op read "op://Self Hosting/Ghost Fastmail SMTP App Password/credential" | railway variable set mail__options__auth__pass --stdin --service "Ghost CMS"
+```
+
 Keep `database__connection__password` as a reference to
 `MySQL.GHOST_MYSQL_PASSWORD`.
 
