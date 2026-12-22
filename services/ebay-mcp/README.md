@@ -43,6 +43,9 @@ which restarts the service:
 direnv exec services/ebay-mcp node services/ebay-mcp/connect-account.mjs
 ```
 
+It shows the account's name and asks before saving. The buying account can be a
+different one from the developer account that owns the keys.
+
 Run it after this service is deployed, and again when a tool reports that the
 sign-in expired, about every 18 months. The token exists only in Railway,
 because signing in again replaces it. It carries the base scope and
