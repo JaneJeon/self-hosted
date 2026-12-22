@@ -150,20 +150,16 @@ gateway session. Verify real reads in each requested native client.
 
 ## Native clients
 
-Codex's global server name is `ebay` and its URL is
-`https://mcp.janejeon.dev/ebay`. It reuses the registered public `codex` client
-and an exact registered callback on port 8765. Request only `openid` and
-`offline_access` when logging in:
+ChatGPT uses a private account-level plugin named `eBay cloud plugin`, with the
+public URL `https://mcp.janejeon.dev/ebay`, the registered public client
+`chatgpt`, and the scopes `openid` and `offline_access`. Codex loads the same
+plugin from the ChatGPT account, so it needs no `ebay` entry in
+`~/.codex/config.toml`. A local entry there would list every tool twice.
 
-```sh
-codex mcp login ebay --scopes openid,offline_access
-```
-
-The default CLI login can request every scope advertised by the identity
-provider, including scopes unavailable to this client. The explicit pair above
-passed the production login and native listing reads. The client's OAuth
-registration and credentials are stored by Codex, alongside its global URL
-configuration.
+ChatGPT keeps its own copy of the plugin's tool list. After a change to the
+tools, open the plugin in ChatGPT, choose Refresh, and start a new session.
+Until then ChatGPT and Codex keep offering the previous tools. The Claude
+connector has a separate copy, refreshed with Refresh tools list.
 
 Claude uses the account-level custom connector named `eBay`, the same public
 URL, Streamable HTTP, the registered public client `claude`, and a blank client
