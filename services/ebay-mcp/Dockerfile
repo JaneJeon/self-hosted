@@ -10,11 +10,16 @@ RUN git init /src \
 WORKDIR /src
 COPY path-variables.patch /tmp/path-variables.patch
 COPY rest-spec-fallback.patch /tmp/rest-spec-fallback.patch
+COPY my-ebay-tools.patch /tmp/my-ebay-tools.patch
 RUN git apply --check /tmp/path-variables.patch \
     && git apply /tmp/path-variables.patch \
     && git apply --check /tmp/rest-spec-fallback.patch \
-    && git apply /tmp/rest-spec-fallback.patch
+    && git apply /tmp/rest-spec-fallback.patch \
+    && git apply --check /tmp/my-ebay-tools.patch \
+    && git apply /tmp/my-ebay-tools.patch
+COPY my-ebay/ src/service/my-ebay/
 RUN npm ci --ignore-scripts --no-audit --no-fund \
+    && npm install --save-exact --ignore-scripts --no-audit --no-fund fast-xml-parser@5.12.1 \
     && npm run build \
     && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 

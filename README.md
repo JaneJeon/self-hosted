@@ -22,7 +22,7 @@ All services run on Railway in a single project. Each service has its own direct
 | **agentgateway** | `agentgateway:v1.5.0`              | Authenticated MCP entry point     | Persistent      |
 | **keycloak**     | `keycloak:26.7.4`                  | OAuth identity provider           | Persistent      |
 | **keycloak-mcp** | Keycloak MCP 0.4.0                 | Restricted identity inspection    | Persistent      |
-| **ebay-mcp**     | Official eBay API MCP 1.1.0        | Public listing search and details | Persistent      |
+| **ebay-mcp**     | Official eBay API MCP 1.1.0        | eBay listing search + own account | Persistent      |
 
 ### How services connect
 

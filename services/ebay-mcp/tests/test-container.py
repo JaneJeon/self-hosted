@@ -83,6 +83,67 @@ console.log('URL substitution assertions passed');
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("MCP fallback regression assertions passed", result.stdout)
 
+    def test_my_ebay_tools(self) -> None:
+        fixture = SERVICE_DIR / "tests" / "my-ebay.mjs"
+        result = docker(
+            "run",
+            "--rm",
+            "--entrypoint",
+            "node",
+            "--mount",
+            f"type=bind,src={fixture},dst=/tmp/my-ebay.mjs,readonly",
+            IMAGE,
+            "/tmp/my-ebay.mjs",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("eBay account tool assertions passed", result.stdout)
+
+    def test_server_lists_public_and_account_tools(self) -> None:
+        script = r"""
+import assert from 'node:assert/strict';
+import { Client } from '/app/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js';
+import { StdioClientTransport } from '/app/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js';
+
+const client = new Client({ name: 'test', version: '1' });
+await client.connect(new StdioClientTransport({
+  command: 'node',
+  args: ['/app/dist/index.js'],
+  env: { ...process.env, EBAY_CLIENT_ID: 'id', EBAY_CLIENT_SECRET: 'secret' },
+}));
+const { tools } = await client.listTools();
+assert.deepEqual(tools.map(tool => tool.name).sort(), [
+  'add_to_ebay_watchlist',
+  'call_ebay_api',
+  'get_my_ebay_activity',
+  'list_ebay_conversations',
+  'query_ebay_api',
+  'read_ebay_conversation',
+  'remove_from_ebay_watchlist',
+  'send_ebay_message',
+]);
+const tooMany = await client.callTool({
+  name: 'add_to_ebay_watchlist',
+  arguments: { itemIds: Array(21).fill('110000000001') },
+});
+assert.equal(tooMany.isError, true);
+const signedOut = await client.callTool({ name: 'get_my_ebay_activity', arguments: {} });
+assert.match(signedOut.content[0].text, /No eBay account is connected yet/);
+await client.close();
+console.log('Tool inventory assertions passed');
+"""
+        result = docker(
+            "run",
+            "--rm",
+            "--entrypoint",
+            "node",
+            IMAGE,
+            "--input-type=module",
+            "-e",
+            script,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Tool inventory assertions passed", result.stdout)
+
     def test_missing_credentials_wait_without_listening_on_8080(self) -> None:
         name = f"ebay-mcp-test-{uuid.uuid4().hex[:12]}"
         started = docker("run", "--detach", "--name", name, IMAGE, timeout=30)

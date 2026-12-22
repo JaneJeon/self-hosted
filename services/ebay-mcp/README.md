@@ -6,20 +6,33 @@ This private Railway backend runs the official
 The public endpoint is `https://mcp.janejeon.dev/ebay`, protected by the existing
 Keycloak Jane identity through agentgateway.
 
+`my-ebay/` adds tools for Jane's own eBay account to the same server:
+
+| Tool                         | What it does                                        |
+| ---------------------------- | --------------------------------------------------- |
+| `get_my_ebay_activity`       | Reads bids, Best Offers, watchlist, wins and losses |
+| `add_to_ebay_watchlist`      | Watches listings                                    |
+| `remove_from_ebay_watchlist` | Stops watching listings                             |
+| `list_ebay_conversations`    | Lists conversations with members, or eBay notices   |
+| `read_ebay_conversation`     | Reads one conversation                              |
+| `send_ebay_message`          | Replies, or writes to a seller about a listing      |
+
+They cannot place bids or offers. eBay opens its bidding API only to approved
+applications.
+
 ## Credentials and scope
 
-The server uses production application tokens for public marketplace reads.
-It needs two runtime secrets:
+The two upstream tools use production application tokens for public marketplace
+reads, and need two runtime secrets:
 
 | Variable             | 1Password source                         |
 | -------------------- | ---------------------------------------- |
 | `EBAY_CLIENT_ID`     | `op://Self Hosting/eBay API MCP/App ID`  |
 | `EBAY_CLIENT_SECRET` | `op://Self Hosting/eBay API MCP/Cert ID` |
 
-The supplied Dev ID is not used by this upstream REST implementation. No eBay
-user refresh token or seller-account grant is required for listing search and
-details. Production mode permits GET operations only. Application tokens use
-the base `https://api.ebay.com/oauth/api_scope` scope.
+The supplied Dev ID is not used. Production mode permits these two tools GET
+operations only. Application tokens use the base
+`https://api.ebay.com/oauth/api_scope` scope.
 
 Resolve local references with `swarp secrets refresh`, then use
 `direnv exec services/ebay-mcp <command>`. Inject Railway secrets through stdin,
@@ -41,12 +54,18 @@ availability. A real tool call is required to prove eBay access.
 The process runs as the Node image's non-root user. Tokens stay in memory and
 refresh automatically. There is no volume, token file, or public backend domain.
 Leave `LOG_FILE_PATH` and `EBAY_API_DOC_URL_FILE` unset to retain the default
-two-tool interface without file logging. The upstream initialization version
+upstream tools without file logging. The upstream initialization version
 string is `1.0.0`; the package/source pin above identifies the deployed code.
 
 The checked build patch fixes upstream path substitution: both `{item_id}` and
 `%7Bitem_id%7D` accept `urlVariables`. Without it, the documented raw form sends
 a literal placeholder and eBay reports that the item does not exist.
+
+`my-ebay-tools.patch` registers the account tools in the upstream server. Bids,
+offers and the watchlist use eBay's Trading API, because eBay denies this
+application its REST bidding API. Messages use the REST Message API. A message
+whose delivery eBay did not confirm is reported and never sent again
+automatically.
 
 `.railway/railway.ts` owns the service and the gateway reference. Deploy through
 Git push with hooks enabled. The source follows master and waits for CI.
@@ -95,8 +114,8 @@ EBAY_MCP_TEST_IMAGE=ebay-mcp:test python3 services/ebay-mcp/tests/test-container
 ```
 
 The container suite checks placeholder encoding, startup gating, whitespace
-rejection, enforced production application mode, and operation lookup recovery
-without real credentials.
+rejection, enforced production application mode, operation lookup recovery, and
+the account tools, without real credentials.
 On October 19, 2026, the Linux AMD64 image also passed real official-tool
 discovery, three listing prices and raw-placeholder details through the edited
 gateway. The same session returned details after a backend restart, with the
@@ -126,5 +145,5 @@ configuration.
 Claude uses the account-level custom connector named `eBay`, the same public
 URL, Streamable HTTP, the registered public client `claude`, and a blank client
 secret. Claude Code inherits this connection as `claude.ai eBay` across projects.
-The two tools retain Claude's default approval policy. Native clients use Jane's
+The tools retain Claude's default approval policy. Native clients use Jane's
 existing Keycloak login. eBay application keys stay in the Railway backend.

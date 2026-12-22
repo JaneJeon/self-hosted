@@ -1,0 +1,21 @@
+diff --git a/src/index.ts b/src/index.ts
+--- a/src/index.ts
++++ b/src/index.ts
+@@ -6,6 +6,8 @@ dotenv.config();
+ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+ import { registerOpenApiTools } from "./service/openapi-service.js";
++import { registerActivityTools } from "./service/my-ebay/activity.js";
++import { registerMessageTools } from "./service/my-ebay/messages.js";
+ import { initializeTokenManager } from "./helper/token-manager.js";
+ import { logger } from "./helper/logger.js";
+ 
+@@ -26,6 +28,8 @@ async function main(): Promise<void> {
+     // Register the OpenAPI tools with the server
+     await registerOpenApiTools(server);
+     logger.info("Successfully registered OpenAPI tools");
++    registerActivityTools(server);
++    registerMessageTools(server);
+ 
+     // Create and connect server transport
+     const transport = new StdioServerTransport();
