@@ -6,7 +6,14 @@ import { registerMessageTools } from '/app/dist/service/my-ebay/messages.js'
 const TOKEN_URL = 'https://api.ebay.com/identity/v1/oauth2/token'
 const TRADING_URL = 'https://api.ebay.com/ws/api.dll'
 const MESSAGE_URL = 'https://api.ebay.com/commerce/message/v1'
-const SECRETS = ['synthetic-secret', 'synthetic-refresh', 'user-token']
+const LISTING_URL =
+  'https://api.ebay.com/buy/browse/v1/item/get_item_by_legacy_id'
+const SECRETS = [
+  'synthetic-secret',
+  'synthetic-refresh',
+  'user-token',
+  'public-token'
+]
 
 process.env.EBAY_CLIENT_ID = 'synthetic-client'
 process.env.EBAY_CLIENT_SECRET = 'synthetic-secret'
@@ -28,8 +35,10 @@ const run = async (name, input = {}) => {
 }
 
 // Stand-in for eBay. `replies` is the queue of responses to anything except a
-// token request.
+// token request or a public listing, which comes from `listings`.
 let calls = []
+let listings = {}
+let lookups = []
 let grants = 0
 let tokenError = null
 let replies = []
@@ -44,15 +53,28 @@ const httpError = (status, data = {}) =>
     status,
     data
   })
-axios.get = async (url, { headers, params }) =>
-  answer({ url, params, token: headers.Authorization })
+axios.get = async (url, { headers, params }) => {
+  if (url !== LISTING_URL) {
+    return answer({ url, params, token: headers.Authorization })
+  }
+  // Public listings are read as the application, never as Jane.
+  assert.equal(headers.Authorization, 'Bearer public-token')
+  assert.equal(headers['X-EBAY-C-MARKETPLACE-ID'], 'EBAY_US')
+  lookups.push(params.legacy_item_id)
+  const data = listings[params.legacy_item_id]
+  if (!data) throw httpError(404, { errors: [{ errorId: 11003 }] })
+  return { data }
+}
 axios.post = async (url, body, { headers }) => {
   if (url === TOKEN_URL) {
+    const form = new URLSearchParams(body)
+    if (form.get('grant_type') === 'client_credentials') {
+      return { data: { access_token: 'public-token', expires_in: 7200 } }
+    }
     grants += 1
     if (tokenError) {
       throw new axios.AxiosError('denied', 'ERR', { headers }, null, tokenError)
     }
-    const form = new URLSearchParams(body)
     assert.equal(form.get('grant_type'), 'refresh_token')
     assert.equal(form.get('refresh_token'), 'synthetic-refresh')
     assert.equal(
@@ -81,6 +103,7 @@ const failure = (call, message, code) =>
   )
 const reset = () => {
   calls = []
+  lookups = []
   replies = []
 }
 
@@ -110,27 +133,36 @@ assert.equal(grants + calls.length, 0)
 process.env.EBAY_USER_REFRESH_TOKEN = 'synthetic-refresh'
 
 // All five lists, with one entry where eBay's parser would return an object.
+// eBay itself reports 0 bids and seller numbers, so both come from the public
+// listing. Item 4 is no longer public.
+listings = {
+  110000000002: { seller: { username: 'watched-shop' }, bidCount: 3 },
+  110000000003: { seller: { username: 'bid-shop' }, bidCount: 21 },
+  110000000005: { seller: { username: 'offer-shop' } }
+}
 replies = [
   xml(
     'GetMyeBayBuying',
     `<WatchList><ItemArray>
-      <Item><ItemID>110000000001</ItemID><Title>Lens &amp; cap &#39;boxed&#39;</Title><TimeLeft>P1DT2H</TimeLeft>
+      <Item><ItemID>110000000001</ItemID><Title>Lens &amp; cap &#39;boxed&#39;</Title><TimeLeft>P1DT2H</TimeLeft><Seller><UserID>watched-shop</UserID></Seller><ListingType>FixedPriceItem</ListingType>
         <SellingStatus><CurrentPrice currencyID="USD">10.00</CurrentPrice></SellingStatus></Item>
-      <Item><ItemID>110000000002</ItemID><Title>Second</Title></Item>
+      <Item><ItemID>110000000002</ItemID><Title>Second</Title><Seller><UserID>watched-shop</UserID></Seller><ListingType>Chinese</ListingType><SellingStatus><BidCount>0</BidCount></SellingStatus></Item>
     </ItemArray><PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages><TotalNumberOfEntries>2</TotalNumberOfEntries></PaginationResult></WatchList>
     <BidList><ItemArray>
-      <Item><ItemID>110000000003</ItemID><Title>Winning one</Title><ListingType>Chinese</ListingType>
+      <Item><ItemID>110000000003</ItemID><Title>Winning one</Title><Seller><UserID>1000000001</UserID></Seller><ListingType>Chinese</ListingType>
         <BiddingDetails><MaxBid currencyID="USD">55.50</MaxBid><QuantityBid>2</QuantityBid><Winning>true</Winning></BiddingDetails>
         <ListingDetails><EndTime>2026-12-23T01:00:00.000Z</EndTime></ListingDetails>
-        <SellingStatus><BidCount>7</BidCount><CurrentPrice currencyID="USD">41.00</CurrentPrice><HighBidder><UserID>me</UserID></HighBidder><ReserveMet>true</ReserveMet></SellingStatus></Item>
-      <Item><ItemID>110000000004</ItemID><Title>Outbid</Title><BiddingDetails><MaxBid currencyID="USD">20.00</MaxBid></BiddingDetails></Item>
+        <SellingStatus><BidCount>0</BidCount><CurrentPrice currencyID="USD">41.00</CurrentPrice><HighBidder><UserID>me</UserID></HighBidder><ReserveMet>true</ReserveMet></SellingStatus></Item>
+      <Item><ItemID>110000000004</ItemID><Title>Outbid</Title><Seller><UserID>1000000002</UserID></Seller><SellingStatus><BidCount>0</BidCount></SellingStatus><BiddingDetails><MaxBid currencyID="USD">20.00</MaxBid></BiddingDetails></Item>
     </ItemArray><PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages><TotalNumberOfEntries>2</TotalNumberOfEntries></PaginationResult></BidList>
     <BestOfferList><ItemArray><Item><ItemID>110000000005</ItemID><Title>Offer</Title>
       <BestOfferDetails><BestOffer currencyID="USD">80.00</BestOffer><BestOfferStatus>Countered</BestOfferStatus></BestOfferDetails></Item></ItemArray>
       <PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages><TotalNumberOfEntries>1</TotalNumberOfEntries></PaginationResult></BestOfferList>
     <WonList><OrderTransactionArray>
       <OrderTransaction><Transaction><Item><ItemID>110000000006</ItemID><Title>Won alone</Title><Seller><UserID>shop</UserID></Seller></Item>
-        <QuantityPurchased>1</QuantityPurchased><TotalPrice currencyID="USD">33.00</TotalPrice><PaidTime>2026-12-20T00:00:00.000Z</PaidTime></Transaction></OrderTransaction>
+        <QuantityPurchased>1</QuantityPurchased><TotalTransactionPrice currencyID="USD">30.00</TotalTransactionPrice><TotalPrice currencyID="USD">33.00</TotalPrice><PaidTime>2026-12-20T00:00:00.000Z</PaidTime></Transaction></OrderTransaction>
+      <OrderTransaction><Transaction><Item><ItemID>110000000009</ItemID><Title>Total of zero</Title><Seller><UserID>shop</UserID></Seller></Item>
+        <TotalTransactionPrice currencyID="USD">90.00</TotalTransactionPrice><TotalPrice currencyID="USD">0.0</TotalPrice><BuyerPaidStatus>PaidWithPayPal</BuyerPaidStatus></Transaction></OrderTransaction>
       <OrderTransaction><Order><OrderID>order-1</OrderID><Total currencyID="USD">70.00</Total><ShippedTime>2026-12-21T00:00:00.000Z</ShippedTime><TransactionArray>
         <Transaction><Item><ItemID>110000000007</ItemID><Title>Combined A</Title></Item></Transaction>
         <Transaction><Item><ItemID>110000000008</ItemID><Title>Combined B</Title></Item></Transaction>
@@ -144,9 +176,12 @@ assert.deepEqual(all.watching.items[0], {
   itemId: '110000000001',
   title: "Lens & cap 'boxed'",
   url: 'https://www.ebay.com/itm/110000000001',
+  listingType: 'FixedPriceItem',
   currentPrice: { value: '10.00', currency: 'USD' },
-  timeLeft: 'P1DT2H'
+  timeLeft: 'P1DT2H',
+  seller: 'watched-shop'
 })
+assert.equal(all.watching.items[1].bidCount, 3)
 assert.deepEqual(
   all.bidding.items.map(i => [i.itemId, i.myMaxBid.value, i.winning]),
   [
@@ -154,18 +189,42 @@ assert.deepEqual(
     ['110000000004', '20.00', false]
   ]
 )
-assert.equal(all.bidding.items[0].bidCount, 7)
+assert.deepEqual(
+  all.bidding.items.map(i => [i.seller, i.bidCount]),
+  [
+    ['bid-shop', 21],
+    [undefined, undefined]
+  ]
+)
 assert.equal(all.offers.items[0].offerStatus, 'Countered')
 assert.equal(all.offers.items[0].myOffer.value, '80.00')
+assert.equal(all.offers.items[0].seller, 'offer-shop')
+assert.deepEqual(
+  all.won.items.slice(0, 2).map(i => [i.price.value, i.total?.value]),
+  [
+    ['30.00', '33.00'],
+    ['90.00', undefined]
+  ]
+)
 assert.deepEqual(
   all.won.items.map(i => [i.itemId, i.orderId, i.shippedAt]),
   [
     ['110000000006', undefined, undefined],
+    ['110000000009', undefined, undefined],
     ['110000000007', 'order-1', '2026-12-21T00:00:00.000Z'],
     ['110000000008', 'order-1', '2026-12-21T00:00:00.000Z']
   ]
 )
 assert.deepEqual(all.lost, { total: 0, pages: 0, items: [] })
+// The combined order in this response names no seller, so it is looked up too.
+assert.deepEqual(lookups, [
+  '110000000002',
+  '110000000003',
+  '110000000004',
+  '110000000005',
+  '110000000007',
+  '110000000008'
+])
 assert.equal(calls[0].call, 'GetMyeBayBuying')
 assert.deepEqual(
   [...calls[0].body.matchAll(/<(\w+List)><Include>true/g)].map(m => m[1]),

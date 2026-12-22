@@ -85,6 +85,11 @@ application its REST bidding API. Messages use the REST Message API. A message
 whose delivery eBay did not confirm is reported and never sent again
 automatically.
 
+That Trading list reports 0 bids on every auction and names most sellers by
+number, so each entry's bid count and seller come from its public listing, read
+with the application token. Ended listings are often no longer public, and then
+both are left out.
+
 `.railway/railway.ts` owns the service and the gateway reference. Deploy through
 Git push with hooks enabled. The source follows master and waits for CI.
 Agentgateway strips the user's Authorization header before forwarding and uses

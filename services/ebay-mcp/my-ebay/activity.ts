@@ -6,6 +6,7 @@ import { type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import axios from 'axios'
 import { XMLParser } from 'fast-xml-parser'
 import { z } from 'zod'
+import { getAccessToken } from '../../helper/token-manager.js'
 import {
   EbayError,
   parseItemId,
@@ -16,6 +17,10 @@ import {
 
 const TRADING_URL = 'https://api.ebay.com/ws/api.dll'
 const TRADING_VERSION = '1489'
+const LISTING_URL =
+  'https://api.ebay.com/buy/browse/v1/item/get_item_by_legacy_id'
+const LOOKUP_TIMEOUT_MS = 10_000
+const LOOKUPS_AT_ONCE = 20
 
 type Xml = Record<string, unknown>
 
@@ -119,14 +124,16 @@ function identity(item: Xml) {
 function listing(item: Xml) {
   return {
     ...identity(item),
-    seller: at(item, 'Seller.UserID'),
     listingType: item.ListingType,
     currentPrice: money(item, 'SellingStatus.CurrentPrice'),
     buyItNowPrice: money(item, 'BuyItNowPrice'),
-    bidCount: count(item, 'SellingStatus.BidCount'),
     endsAt: at(item, 'ListingDetails.EndTime'),
     timeLeft: item.TimeLeft
   }
+}
+
+function watched(item: Xml) {
+  return { ...listing(item), seller: at(item, 'Seller.UserID') }
 }
 
 function bid(item: Xml) {
@@ -154,13 +161,15 @@ function lost(item: Xml) {
 
 function won(transaction: Xml, order?: Xml) {
   const item = (at(transaction, 'Item') as Xml[] | undefined)?.[0] ?? {}
+  // eBay can report a total of 0.0 for a win that was paid for.
+  const total = money(transaction, 'TotalPrice') ?? money(order, 'Total')
   return {
     ...identity(item),
     seller: at(item, 'Seller.UserID') ?? order?.SellerUserID,
     orderId: order?.OrderID,
     quantity: count(transaction, 'QuantityPurchased'),
-    price: money(transaction, 'TransactionPrice'),
-    total: money(transaction, 'TotalPrice') ?? money(order, 'Total'),
+    price: money(transaction, 'TotalTransactionPrice'),
+    total: total && Number(total.value) > 0 ? total : undefined,
     paymentStatus: transaction.BuyerPaidStatus,
     wonAt: transaction.CreatedDate ?? at(item, 'ListingDetails.EndTime'),
     paidAt: transaction.PaidTime ?? order?.PaidTime,
@@ -187,13 +196,49 @@ function wins(list: unknown) {
   })
 }
 
+type Entry = { itemId?: unknown; seller?: unknown; listingType?: unknown }
+
+/** Reads the public listing. eBay drops many listings once they end. */
+async function publicDetails(itemId: string) {
+  try {
+    const { data } = await axios.get(LISTING_URL, {
+      headers: {
+        Authorization: `Bearer ${await getAccessToken()}`,
+        'X-EBAY-C-MARKETPLACE-ID': 'EBAY_US'
+      },
+      params: { legacy_item_id: itemId },
+      timeout: LOOKUP_TIMEOUT_MS
+    })
+    return { seller: data.seller?.username, bidCount: data.bidCount }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * GetMyeBayBuying reports 0 bids on auctions that have many, and outside the
+ * watchlist and wins it names sellers by number. The public listing has both.
+ */
+async function addPublicDetails(entries: Entry[]) {
+  const incomplete = entries.filter(
+    entry => entry.itemId && (!entry.seller || entry.listingType === 'Chinese')
+  )
+  for (let i = 0; i < incomplete.length; i += LOOKUPS_AT_ONCE) {
+    await Promise.all(
+      incomplete.slice(i, i + LOOKUPS_AT_ONCE).map(async entry => {
+        Object.assign(entry, await publicDetails(String(entry.itemId)))
+      })
+    )
+  }
+}
+
 // In the order eBay's schema declares them. `period` marks the lists that
 // accept DurationInDays.
 const LISTS = {
   watching: {
     element: 'WatchList',
     period: false,
-    read: (list: unknown) => items(list).map(listing)
+    read: (list: unknown) => items(list).map(watched)
   },
   bidding: {
     element: 'BidList',
@@ -240,15 +285,19 @@ async function readActivity(input: {
     `<DetailLevel>ReturnAll</DetailLevel>${body}`
   )
   const result: Record<string, unknown> = { asOf: response.Timestamp }
+  const entries: Entry[] = []
   for (const name of LIST_NAMES) {
     if (!wanted.has(name)) continue
     const list = response[LISTS[name].element]
+    const found = LISTS[name].read(list)
+    entries.push(...found)
     result[name] = {
       total: count(list, 'PaginationResult.TotalNumberOfEntries') ?? 0,
       pages: count(list, 'PaginationResult.TotalNumberOfPages') ?? 0,
-      items: LISTS[name].read(list)
+      items: found
     }
   }
+  await addPublicDetails(entries)
   return result
 }
 
@@ -279,7 +328,7 @@ export function registerActivityTools(server: McpServer): void {
     {
       description: `Read the signed-in user's own eBay buying activity.
 
-Lists: "bidding" (auctions they have bid on, their maximum bid, and whether they are winning), "offers" (Best Offers they made and each offer's status), "watching" (their watchlist), "won" (wins, with payment and shipping dates) and "lost".
+Lists: "bidding" (auctions they have bid on, their maximum bid, and whether they are winning), "offers" (Best Offers they made and each offer's status), "watching" (their watchlist), "won" (wins, with payment and shipping dates) and "lost". An entry has no seller or bidCount when its public listing could not be read, which is common once a listing has ended.
 
 Prices and bids change by the minute: use asOf as the time of the reading, and read again before the user acts on it. This tool cannot place bids or offers. To bid, give the user the listing url.`,
       inputSchema: {
