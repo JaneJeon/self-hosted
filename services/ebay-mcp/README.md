@@ -34,6 +34,21 @@ The supplied Dev ID is not used. Production mode permits these two tools GET
 operations only. Application tokens use the base
 `https://api.ebay.com/oauth/api_scope` scope.
 
+The account tools also need `EBAY_USER_REFRESH_TOKEN`, which stands for Jane's
+eBay sign-in. Without it they say that no account is connected, and listing
+search still works. `connect-account.mjs` creates it and saves it in Railway,
+which restarts the service:
+
+```sh
+direnv exec services/ebay-mcp node services/ebay-mcp/connect-account.mjs
+```
+
+Run it after this service is deployed, and again when a tool reports that the
+sign-in expired, about every 18 months. The token exists only in Railway,
+because signing in again replaces it. It carries the base scope and
+`https://api.ebay.com/oauth/api_scope/commerce.message`. The user token stays
+inside `my-ebay/`, so the upstream tools never act as Jane.
+
 Resolve local references with `swarp secrets refresh`, then use
 `direnv exec services/ebay-mcp <command>`. Inject Railway secrets through stdin,
 never arguments or build variables. A new service waits without opening its
@@ -114,8 +129,8 @@ EBAY_MCP_TEST_IMAGE=ebay-mcp:test python3 services/ebay-mcp/tests/test-container
 ```
 
 The container suite checks placeholder encoding, startup gating, whitespace
-rejection, enforced production application mode, operation lookup recovery, and
-the account tools, without real credentials.
+rejection, enforced production application mode, operation lookup recovery, the
+account tools and the sign-in script, without real credentials.
 On October 19, 2026, the Linux AMD64 image also passed real official-tool
 discovery, three listing prices and raw-placeholder details through the edited
 gateway. The same session returned details after a backend restart, with the

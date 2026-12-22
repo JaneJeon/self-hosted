@@ -98,6 +98,20 @@ console.log('URL substitution assertions passed');
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("eBay account tool assertions passed", result.stdout)
 
+    def test_connect_account_saves_only_a_working_sign_in(self) -> None:
+        result = docker(
+            "run",
+            "--rm",
+            "--entrypoint",
+            "node",
+            "--mount",
+            f"type=bind,src={SERVICE_DIR},dst=/tmp/ebay-mcp,readonly",
+            IMAGE,
+            "/tmp/ebay-mcp/tests/connect-account.mjs",
+        )
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Sign-in script assertions passed", result.stdout)
+
     def test_server_lists_public_and_account_tools(self) -> None:
         script = r"""
 import assert from 'node:assert/strict';
