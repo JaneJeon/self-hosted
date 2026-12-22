@@ -21,6 +21,8 @@ writeFileSync(
         return Response.json({ error: 'invalid_grant' }, { status: 400 })
       return Response.json({ access_token: 'access-secret', refresh_token: 'refresh-secret', refresh_token_expires_in: 47304000 })
     }
+    if (body?.includes('<GetUserRequest'))
+      return new Response('<Ack>Success</Ack><User><UserID>buyer</UserID></User>')
     if (url.endsWith('/ws/api.dll'))
       return process.env.BUYING === 'refused'
         ? new Response('<Ack>Failure</Ack><Errors><LongMessage>Not allowed.</LongMessage></Errors>')
@@ -31,7 +33,7 @@ writeFileSync(
   }`
 )
 
-function connect({ args = [], env = {}, address }) {
+function connect({ args = [], env = {}, address, save = 'y' }) {
   rmSync(saved, { force: true })
   const child = spawn(
     'node',
@@ -63,6 +65,12 @@ function connect({ args = [], env = {}, address }) {
       const link = new URL(/https:\/\/auth\.ebay\.com\S+/.exec(output)[0])
       child.stdin.write(`${address(link.searchParams)}\n`)
     }
+    if (step === 2 && output.includes('Connect this account? ')) {
+      step = 3
+      // The name is on screen before the question.
+      assert.match(output, /Account: buyer\n/)
+      child.stdin.write(`${save}\n`)
+    }
   }
   child.stdout.on('data', read)
   child.stderr.on('data', read)
@@ -85,7 +93,13 @@ const agreed = link =>
 const STORED =
   'variable set EBAY_USER_REFRESH_TOKEN --stdin --service eBay MCP\nrefresh-secret'
 
-const ok = await connect({ address: agreed })
+const ok = await connect({
+  address: link => {
+    // eBay must ask who is signing in, even in a browser with a session.
+    assert.equal(link.get('prompt'), 'login')
+    return agreed(link)
+  }
+})
 assert.equal(ok.status, 0, ok.output)
 assert.equal(ok.stored, STORED)
 assert.match(ok.output, /Watched items: 14\n  Conversations: 3\n/)
@@ -106,8 +120,9 @@ const noMessages = await connect({
 })
 assert.equal(noMessages.stored, STORED)
 
-// Nothing is saved unless this sign-in worked.
+// Nothing is saved unless this sign-in worked and was for the right account.
 for (const [failure, reason] of [
+  [{ address: agreed, save: 'n' }, /Nothing was saved/],
   [
     { env: { MESSAGES: 'refused', BUYING: 'refused' }, address: agreed },
     /allowed no reads/

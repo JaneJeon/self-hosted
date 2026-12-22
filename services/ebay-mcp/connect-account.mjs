@@ -29,23 +29,37 @@ function railway(args, input) {
   return status === 0
 }
 
-async function watchlistSize(accessToken) {
+async function trade(call, body, accessToken) {
   const response = await fetch('https://api.ebay.com/ws/api.dll', {
     method: 'POST',
     headers: {
       'Content-Type': 'text/xml',
-      'X-EBAY-API-CALL-NAME': 'GetMyeBayBuying',
+      'X-EBAY-API-CALL-NAME': call,
       'X-EBAY-API-COMPATIBILITY-LEVEL': '1489',
       'X-EBAY-API-SITEID': '0',
       'X-EBAY-API-IAF-TOKEN': accessToken
     },
-    body: '<?xml version="1.0" encoding="utf-8"?><GetMyeBayBuyingRequest xmlns="urn:ebay:apis:eBLBaseComponents"><DetailLevel>ReturnAll</DetailLevel><WatchList><Include>true</Include></WatchList></GetMyeBayBuyingRequest>'
+    body: `<?xml version="1.0" encoding="utf-8"?><${call}Request xmlns="urn:ebay:apis:eBLBaseComponents">${body}</${call}Request>`
   })
   const xml = await response.text()
   if (!/<Ack>(Success|Warning)<\/Ack>/.test(xml)) {
     const reason = /<LongMessage>(.*?)<\/LongMessage>/.exec(xml)?.[1]
     throw new Error(reason ?? `HTTP ${response.status}`)
   }
+  return xml
+}
+
+async function accountName(accessToken) {
+  const xml = await trade('GetUser', '', accessToken)
+  return /<UserID>(.*?)<\/UserID>/.exec(xml)?.[1] ?? 'eBay gave no name'
+}
+
+async function watchlistSize(accessToken) {
+  const xml = await trade(
+    'GetMyeBayBuying',
+    '<DetailLevel>ReturnAll</DetailLevel><WatchList><Include>true</Include></WatchList>',
+    accessToken
+  )
   return /<WatchList>.*?<TotalNumberOfEntries>(\d+)/s.exec(xml)?.[1] ?? '0'
 }
 
@@ -103,10 +117,13 @@ consent.search = new URLSearchParams({
   redirect_uri: ruName,
   response_type: 'code',
   scope: withMessages ? `${ACCOUNT_SCOPE} ${MESSAGE_SCOPE}` : ACCOUNT_SCOPE,
-  state
+  state,
+  // Without this, eBay reuses whichever account the browser is signed in to.
+  prompt: 'login'
 })
 console.log(`
-2. Open this link, sign in to eBay and agree:
+2. Open this link, sign in with the account you buy with, and agree. It can be
+   a different account from the developer one.
 
 ${consent}
 
@@ -117,7 +134,6 @@ ${consent}
    full address within five minutes.
 `)
 const address = (await terminal.question('Address: ')).trim()
-terminal.close()
 
 const answer = URL.canParse(address) ? new URL(address).searchParams : undefined
 if (!answer?.get('code')) {
@@ -150,6 +166,7 @@ if (!token.refresh_token) {
 }
 
 console.log('\nSigned in. Reading the account:')
+await check('Account', () => accountName(token.access_token))
 const checks = [
   await check('Watched items', () => watchlistSize(token.access_token))
 ]
@@ -161,6 +178,9 @@ if (withMessages) {
 if (!checks.includes(true)) {
   stop('eBay accepted the sign-in but allowed no reads. Nothing was saved.')
 }
+const save = await terminal.question('\nConnect this account? (y/n) ')
+terminal.close()
+if (!/^y(es)?$/i.test(save.trim())) stop('Nothing was saved.')
 if (
   !railway(['set', 'EBAY_USER_REFRESH_TOKEN', '--stdin'], token.refresh_token)
 ) {
