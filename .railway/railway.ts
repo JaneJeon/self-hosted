@@ -184,7 +184,8 @@ export default defineRailway(() => {
       EBAY_API_ENV: 'production',
       EBAY_TOKEN_TYPE: 'application',
       EBAY_CLIENT_ID: preserve(),
-      EBAY_CLIENT_SECRET: preserve()
+      EBAY_CLIENT_SECRET: preserve(),
+      EBAY_USER_REFRESH_TOKEN: preserve()
     }
   })
 
