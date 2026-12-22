@@ -161,7 +161,7 @@ replies = [
     <WonList><OrderTransactionArray>
       <OrderTransaction><Transaction><Item><ItemID>110000000006</ItemID><Title>Won alone</Title><Seller><UserID>shop</UserID></Seller></Item>
         <QuantityPurchased>1</QuantityPurchased><TotalTransactionPrice currencyID="USD">30.00</TotalTransactionPrice><TotalPrice currencyID="USD">33.00</TotalPrice><PaidTime>2026-12-20T00:00:00.000Z</PaidTime></Transaction></OrderTransaction>
-      <OrderTransaction><Transaction><Item><ItemID>110000000009</ItemID><Title>Total of zero</Title><Seller><UserID>shop</UserID></Seller></Item>
+      <OrderTransaction><Transaction><Item><ItemID>110000000009</ItemID><Title>Refunded</Title><Seller><UserID>shop</UserID></Seller></Item>
         <TotalTransactionPrice currencyID="USD">90.00</TotalTransactionPrice><TotalPrice currencyID="USD">0.0</TotalPrice><BuyerPaidStatus>PaidWithPayPal</BuyerPaidStatus></Transaction></OrderTransaction>
       <OrderTransaction><Order><OrderID>order-1</OrderID><Total currencyID="USD">70.00</Total><ShippedTime>2026-12-21T00:00:00.000Z</ShippedTime><TransactionArray>
         <Transaction><Item><ItemID>110000000007</ItemID><Title>Combined A</Title></Item></Transaction>
@@ -200,10 +200,12 @@ assert.equal(all.offers.items[0].offerStatus, 'Countered')
 assert.equal(all.offers.items[0].myOffer.value, '80.00')
 assert.equal(all.offers.items[0].seller, 'offer-shop')
 assert.deepEqual(
-  all.won.items.slice(0, 2).map(i => [i.price.value, i.total?.value]),
+  all.won.items
+    .slice(0, 2)
+    .map(i => [i.price.value, i.totalAfterRefunds.value]),
   [
     ['30.00', '33.00'],
-    ['90.00', undefined]
+    ['90.00', '0.0']
   ]
 )
 assert.deepEqual(
@@ -244,6 +246,19 @@ assert.match(
 )
 assert.match(calls[0].body, /<BidList><Include>false</)
 assert.equal(grants, 1)
+
+// eBay answers a page past the end with the whole watchlist.
+replies = [
+  xml(
+    'GetMyeBayBuying',
+    '<WatchList><ItemArray><Item><ItemID>110000000001</ItemID></Item></ItemArray><PaginationResult><TotalNumberOfPages>1</TotalNumberOfPages><TotalNumberOfEntries>1</TotalNumberOfEntries></PaginationResult></WatchList>'
+  )
+]
+assert.deepEqual(
+  (await run('get_my_ebay_activity', { lists: ['watching'], page: 2 }))
+    .watching,
+  { total: 1, pages: 1, items: [] }
+)
 
 // Watchlist changes accept links and IDs, once each, and report refusals.
 reset()
