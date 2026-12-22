@@ -12,6 +12,31 @@ rows, instead of only "Retrieved N messages". The Docker builder applies this
 helper to the pinned upstream's structured-result call sites and runs its test.
 Tool names, schemas, device selection, and database state are unchanged.
 
+## Agents cannot message new people
+
+`mcp-new-chat-guard.go` wraps every MCP tool. A send or forward goes through
+only if the server has a stored message from the other side of that chat, or the
+recipient is the account itself. Otherwise nothing is sent, and the agent gets a
+`wa.me` link with the text filled in for Jane to open and send. Creating groups
+and adding members are refused too. If the history lookup fails, so does the send.
+
+The reason is an account restriction on December 22, 2026: WhatsApp signed this
+server out two seconds after an agent sent near-identical text to a second
+number with no earlier chat. Jane's Mac was signed out too. WhatsApp names new chats, new groups and added
+members as what a [restricted account](https://faq.whatsapp.com/717472490411581)
+loses. The guard lowers that risk. It cannot remove it, because WhatsApp does not
+allow unofficial linked clients at all. Evidence is in Craft, `Workspace/2026-12-22
+WhatsApp account restriction and MCP decision`.
+
+A known person can be refused when their history was never synced to this server.
+The link still works for them, and their next message opens the chat to agents.
+
+The build also turns on the MCP library's panic recovery. Upstream panics when a
+send runs while WhatsApp is disconnected, which left the caller waiting until it
+timed out. It now gets an error at once.
+
+## Transport
+
 The gateway uses a stateless MCP route for this backend. Each request initializes
 a fresh SSE transport, so a backend rollout cannot leave later requests using
 the pinned gateway's cached dead stream. WhatsApp account/chat state lives in
@@ -20,8 +45,9 @@ in-flight call interrupted during rollout can still fail. The gateway does not
 silently replay a write with an unknown outcome.
 
 Run `MCP_TEST_IMAGE=<built-image> python3 test-mcp.py` for an isolated,
-unpaired real-Go fixture. It checks 40 tools, structured/text equivalence, and
-successful calls after restarting only the backend. The network blocks external
+unpaired real-Go fixture. It checks 40 tools, structured/text equivalence, the
+new-chat guard on every send tool, and successful calls after restarting only the
+backend. The network blocks external
 WhatsApp access and all test data is synthetic.
 
 Mount one Railway volume at `/app/data`. The image links upstream `storages`

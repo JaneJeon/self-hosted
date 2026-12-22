@@ -29,6 +29,9 @@ BACKEND = "wa-real-reg-backend"
 HEARTBEAT = "wa-real-reg-heartbeat"
 GATEWAY = "wa-real-reg-gateway"
 DEVICE_ID = "fixture-only-device"
+KNOWN_NUMBER = "15550000001"
+UNANSWERED_NUMBER = "15550000002"
+NEW_NUMBER = "15550000003"
 RESTIC_PASSWORD = "fixture-only-password-not-a-secret"
 
 
@@ -245,6 +248,62 @@ def create_device_placeholder() -> None:
     run(["docker", "rm", "-f", "wa-real-reg-seed"])
 
 
+def seed_incoming_message() -> None:
+    # GOWA created the schema while the device placeholder was registered.
+    with sqlite3.connect(DATA / "storages" / "chatstorage.db") as db:
+        db.execute(
+            "INSERT INTO chats (jid, device_id, name, last_message_time)"
+            " VALUES (?, ?, 'Known', '2026-01-01 00:00:00+00:00')",
+            (f"{KNOWN_NUMBER}@s.whatsapp.net", DEVICE_ID),
+        )
+        for number, from_me in ((KNOWN_NUMBER, 0), (UNANSWERED_NUMBER, 1)):
+            db.execute(
+                "INSERT INTO messages"
+                " (id, chat_jid, device_id, sender, content, timestamp, is_from_me,"
+                " media_type, filename, url)"
+                " VALUES (?, ?, ?, ?, 'fixture', '2026-01-01 00:00:00+00:00', ?,"
+                " '', '', '')",
+                (
+                    f"fixture-{number}",
+                    f"{number}@s.whatsapp.net",
+                    DEVICE_ID,
+                    number,
+                    from_me,
+                ),
+            )
+
+
+def check_new_chat_guard() -> dict:
+    """Refuse new people on every send tool, and let known chats reach WhatsApp."""
+    tools = (mcp_request(0, "tools/list", {}, 20)["result"] or {})["result"]["tools"]
+    senders = sorted(
+        tool["name"]
+        for tool in tools
+        if "phone" in tool["inputSchema"].get("properties", {})
+        and tool["name"].startswith(("whatsapp_send_", "whatsapp_forward_"))
+    )
+    if len(senders) != 11:
+        raise RuntimeError(f"unexpected send tools: {senders}")
+
+    def call(name: str, phone: str) -> str:
+        arguments = {"phone": phone, "message": "fixture text"}
+        reply = mcp_request(0, "tools/call", {"name": name, "arguments": arguments}, 21)
+        return reply["body"]
+
+    for number in (NEW_NUMBER, f"+{NEW_NUMBER}", UNANSWERED_NUMBER):
+        for name in senders:
+            body = call(name, number)
+            expected = f"https://wa.me/{number.lstrip('+')}?text=fixture%20text"
+            if "Not sent." not in body or expected not in body:
+                raise RuntimeError(f"{name} did not refuse a new person: {body}")
+    # The fixture is unpaired, so an allowed send fails later, inside GOWA. That
+    # failure must come back as an error, not leave the caller waiting.
+    allowed = call("whatsapp_send_text", KNOWN_NUMBER)
+    if "Not sent." in allowed or "not connect to services server" not in allowed:
+        raise RuntimeError(f"known chat did not reach the send path: {allowed}")
+    return {"guarded_send_tools": senders, "known_chat_reached_send_path": True}
+
+
 def check_structured_status(result: dict, label: str) -> dict:
     if result["http_status"] != 200:
         raise RuntimeError(f"{label} failed: {result}")
@@ -306,6 +365,7 @@ def main() -> None:
     create_empty_fixture_databases()
     run(["docker", "network", "create", "--internal", NETWORK])
     create_device_placeholder()
+    seed_incoming_message()
 
     heartbeat_code = """from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
@@ -498,6 +558,8 @@ HTTPServer(('0.0.0.0', 9911), H).serve_forever()
         status_before, "pre-restart connection_status"
     )
 
+    guard = check_new_chat_guard()
+
     # Allow startup's first synthetic local-restic backup to finish and post only
     # to the fake endpoint; this also exercises fake B2 variables without using B2.
     heartbeat_seen = False
@@ -578,6 +640,7 @@ HTTPServer(('0.0.0.0', 9911), H).serve_forever()
         "initialized_notification_status": initialized["http_status"],
         "tools_before_count": len(tool_list),
         "status_before": before_content,
+        "new_chat_guard": guard,
         "tools_after_count": len(tools_after_names),
         "status_after": after_content,
         "downstream_session_ids_returned": [
