@@ -161,15 +161,14 @@ function lost(item: Xml) {
 
 function won(transaction: Xml, order?: Xml) {
   const item = (at(transaction, 'Item') as Xml[] | undefined)?.[0] ?? {}
-  // eBay can report a total of 0.0 for a win that was paid for.
-  const total = money(transaction, 'TotalPrice') ?? money(order, 'Total')
   return {
     ...identity(item),
     seller: at(item, 'Seller.UserID') ?? order?.SellerUserID,
     orderId: order?.OrderID,
     quantity: count(transaction, 'QuantityPurchased'),
     price: money(transaction, 'TotalTransactionPrice'),
-    total: total && Number(total.value) > 0 ? total : undefined,
+    totalAfterRefunds:
+      money(transaction, 'TotalPrice') ?? money(order, 'Total'),
     paymentStatus: transaction.BuyerPaidStatus,
     wonAt: transaction.CreatedDate ?? at(item, 'ListingDetails.EndTime'),
     paidAt: transaction.PaidTime ?? order?.PaidTime,
@@ -268,6 +267,7 @@ async function readActivity(input: {
   perPage?: number
 }) {
   const wanted = new Set(input.lists ?? LIST_NAMES)
+  const page = input.page ?? 1
   const body = LIST_NAMES.map(name => {
     const { element, period } = LISTS[name]
     if (!wanted.has(name)) {
@@ -277,7 +277,7 @@ async function readActivity(input: {
       `<${element}><Include>true</Include>`,
       period ? `<DurationInDays>${input.days ?? 30}</DurationInDays>` : '',
       `<Pagination><EntriesPerPage>${input.perPage ?? 25}</EntriesPerPage>`,
-      `<PageNumber>${input.page ?? 1}</PageNumber></Pagination></${element}>`
+      `<PageNumber>${page}</PageNumber></Pagination></${element}>`
     ].join('')
   }).join('')
   const response = await trade(
@@ -289,11 +289,14 @@ async function readActivity(input: {
   for (const name of LIST_NAMES) {
     if (!wanted.has(name)) continue
     const list = response[LISTS[name].element]
-    const found = LISTS[name].read(list)
+    const pages = count(list, 'PaginationResult.TotalNumberOfPages') ?? 0
+    // Past its last page, eBay sends the whole watchlist again.
+    const pastEnd = page > Math.max(pages, 1)
+    const found = pastEnd ? [] : LISTS[name].read(list)
     entries.push(...found)
     result[name] = {
       total: count(list, 'PaginationResult.TotalNumberOfEntries') ?? 0,
-      pages: count(list, 'PaginationResult.TotalNumberOfPages') ?? 0,
+      pages,
       items: found
     }
   }
@@ -328,7 +331,7 @@ export function registerActivityTools(server: McpServer): void {
     {
       description: `Read the signed-in user's own eBay buying activity.
 
-Lists: "bidding" (auctions they have bid on, their maximum bid, and whether they are winning), "offers" (Best Offers they made and each offer's status), "watching" (their watchlist), "won" (wins, with payment and shipping dates) and "lost". An entry has no seller or bidCount when its public listing could not be read, which is common once a listing has ended.
+Lists: "bidding" (auctions they have bid on, their maximum bid, and whether they are winning), "offers" (Best Offers they made and each offer's status), "watching" (their watchlist), "won" (wins, with payment and shipping dates) and "lost". In "won", price covers the whole quantity, and totalAfterRefunds adds shipping and tax and takes off refunds, so 0 means a full refund. An entry has no seller or bidCount when its public listing could not be read, which is common once a listing has ended.
 
 Prices and bids change by the minute: use asOf as the time of the reading, and read again before the user acts on it. This tool cannot place bids or offers. To bid, give the user the listing url.`,
       inputSchema: {

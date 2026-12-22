@@ -14,6 +14,8 @@ import {
 
 const MESSAGE_URL = 'https://api.ebay.com/commerce/message/v1'
 const PREVIEW_LENGTH = 300
+// eBay pads the start of its emails with these, mixed with spaces.
+const INVISIBLE = /[\u00ad\u034f\u200b-\u200f\u2060\ufeff]/g
 
 const SENDERS = { members: 'FROM_MEMBERS', ebay: 'FROM_EBAY' } as const
 type Sender = keyof typeof SENDERS
@@ -75,6 +77,8 @@ function readable(body: string | undefined, sender: Sender) {
       }))
     ]
   })
+    .replace(INVISIBLE, '')
+    .replace(/[ \u00a0]+/g, ' ')
     .replace(/\s*\n\s*\n\s*/g, '\n\n')
     .trim()
 }
@@ -103,7 +107,6 @@ function preview(text?: string) {
 
 async function listConversations(input: {
   sender?: Sender
-  status?: string
   username?: string
   item?: string
   page?: number
@@ -113,7 +116,6 @@ async function listConversations(input: {
   const limit = input.perPage ?? 25
   const data = await get('/conversation', {
     conversation_type: SENDERS[sender],
-    conversation_status: input.status,
     other_party_username: input.username,
     ...(input.item && {
       reference_type: 'LISTING',
@@ -130,14 +132,14 @@ async function listConversations(input: {
         message(conversation.latestMessage, sender)
       return {
         conversationId: conversation.conversationId,
-        title: conversation.conversationTitle,
+        title: conversation.conversationTitle?.trim(),
         status: conversation.conversationStatus,
         unread: conversation.unreadCount,
         itemId:
           conversation.referenceType === 'LISTING'
             ? conversation.referenceId
             : undefined,
-        startedAt: conversation.createdDate,
+        latestAt: conversation.createdDate,
         latest: latest && { ...latest, text: preview(latest.text) }
       }
     })
@@ -161,7 +163,7 @@ async function readConversation(input: {
     }
   )
   return {
-    title: data.conversationTitle,
+    title: data.conversationTitle?.trim(),
     status: data.conversationStatus,
     total: data.total,
     messages: (data.messages ?? []).map((source: Message) =>
@@ -242,13 +244,9 @@ export function registerMessageTools(server: McpServer): void {
   server.registerTool(
     'list_ebay_conversations',
     {
-      description: `List the signed-in user's eBay conversations, each with its unread count and a preview of the latest message. eBay's own notices come with a title and date only. ${UNTRUSTED}`,
+      description: `List the signed-in user's eBay conversations, each with its unread count and a preview of the latest message. eBay's own notices come with a title and date only. The preview can miss a newer reply, so read the conversation before telling the user that someone has not answered. ${UNTRUSTED}`,
       inputSchema: {
         sender,
-        status: z
-          .enum(['UNREAD', 'READ', 'ACTIVE', 'ARCHIVE'])
-          .optional()
-          .describe('Only conversations in this state'),
         username: z
           .string()
           .min(1)
