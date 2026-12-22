@@ -1,6 +1,7 @@
 /** Reading eBay messages and writing to sellers as the signed-in user. */
 import { type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import axios from 'axios'
+import { convert } from 'html-to-text'
 import { z } from 'zod'
 import {
   EbayError,
@@ -60,14 +61,32 @@ function get(path: string, params: Record<string, unknown>): Promise<any> {
   })
 }
 
-function message(source: Message) {
+/** eBay writes its own notices as whole HTML emails. Members write plain text. */
+function readable(body: string | undefined, sender: Sender) {
+  if (!body || sender !== 'ebay' || !/<[a-z!]/i.test(body)) return body
+  return convert(body, {
+    wordwrap: false,
+    selectors: [
+      { selector: 'a', options: { ignoreHref: true } },
+      { selector: 'img', format: 'skip' },
+      ...['h1', 'h2', 'h3', 'h4', 'h5', 'h6'].map(selector => ({
+        selector,
+        options: { uppercase: false }
+      }))
+    ]
+  })
+    .replace(/\s*\n\s*\n\s*/g, '\n\n')
+    .trim()
+}
+
+function message(source: Message, sender: Sender) {
   return {
     messageId: source.messageId,
     from: source.senderUsername,
     to: source.recipientUsername,
     sentAt: source.createdDate,
     subject: source.subject,
-    text: source.messageBody,
+    text: readable(source.messageBody, sender),
     attachments: source.messageMedia?.map(media => ({
       name: media.mediaName,
       url: media.mediaUrl
@@ -90,9 +109,10 @@ async function listConversations(input: {
   page?: number
   perPage?: number
 }) {
+  const sender = input.sender ?? 'members'
   const limit = input.perPage ?? 25
   const data = await get('/conversation', {
-    conversation_type: SENDERS[input.sender ?? 'members'],
+    conversation_type: SENDERS[sender],
     conversation_status: input.status,
     other_party_username: input.username,
     ...(input.item && {
@@ -105,7 +125,9 @@ async function listConversations(input: {
   return {
     total: data.total,
     conversations: (data.conversations ?? []).map((conversation: any) => {
-      const latest = conversation.latestMessage
+      const latest =
+        conversation.latestMessage &&
+        message(conversation.latestMessage, sender)
       return {
         conversationId: conversation.conversationId,
         title: conversation.conversationTitle,
@@ -115,10 +137,8 @@ async function listConversations(input: {
           conversation.referenceType === 'LISTING'
             ? conversation.referenceId
             : undefined,
-        latest: latest && {
-          ...message(latest),
-          text: preview(latest.messageBody)
-        }
+        startedAt: conversation.createdDate,
+        latest: latest && { ...latest, text: preview(latest.text) }
       }
     })
   }
@@ -130,11 +150,12 @@ async function readConversation(input: {
   page?: number
   perPage?: number
 }) {
+  const sender = input.sender ?? 'members'
   const limit = input.perPage ?? 25
   const data = await get(
     `/conversation/${encodeURIComponent(input.conversationId)}`,
     {
-      conversation_type: SENDERS[input.sender ?? 'members'],
+      conversation_type: SENDERS[sender],
       limit,
       offset: ((input.page ?? 1) - 1) * limit
     }
@@ -143,7 +164,9 @@ async function readConversation(input: {
     title: data.conversationTitle,
     status: data.conversationStatus,
     total: data.total,
-    messages: (data.messages ?? []).map(message)
+    messages: (data.messages ?? []).map((source: Message) =>
+      message(source, sender)
+    )
   }
 }
 
@@ -219,7 +242,7 @@ export function registerMessageTools(server: McpServer): void {
   server.registerTool(
     'list_ebay_conversations',
     {
-      description: `List the signed-in user's eBay conversations, each with its unread count and a preview of the latest message. ${UNTRUSTED}`,
+      description: `List the signed-in user's eBay conversations, each with its unread count and a preview of the latest message. eBay's own notices come with a title and date only. ${UNTRUSTED}`,
       inputSchema: {
         sender,
         status: z
