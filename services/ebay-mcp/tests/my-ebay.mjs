@@ -337,7 +337,7 @@ replies = [
     conversations: [
       {
         conversationId: 'c/1',
-        conversationTitle: 'About a lens',
+        conversationTitle: ' About a lens',
         conversationStatus: 'ACTIVE',
         referenceType: 'LISTING',
         referenceId: '110000000001',
@@ -365,7 +365,7 @@ replies = [
       {
         messageBody: `<!DOCTYPE html><html><head><style>.a{color:red}</style></head><body><table>
           <tr><td><a href="https://rover.example/track"><img src="logo.png" alt="eBay"></a></td></tr>
-          <tr><td><h1>Your offer was accepted</h1><p>Pay by&nbsp;Dec 24 &amp; enjoy.</p>
+          <tr><td><div>Hi \u034f \u200c\u00a0\u034f \u200c\u00a0</div><h1>Your offer was accepted</h1><p>Pay by&nbsp;Dec 24 &amp; enjoy.</p>
           <a href="https://rover.example/pay">Pay now</a></td></tr></table></body></html>`
       },
       { messageBody: 'Plain\nnotice' }
@@ -373,22 +373,21 @@ replies = [
   }
 ]
 const inbox = await run('list_ebay_conversations', {
-  status: 'UNREAD',
   item: 'https://www.ebay.com/itm/110000000001',
   page: 3
 })
 assert.equal(calls[0].url, `${MESSAGE_URL}/conversation`)
 assert.deepEqual(JSON.parse(JSON.stringify(calls[0].params)), {
   conversation_type: 'FROM_MEMBERS',
-  conversation_status: 'UNREAD',
   reference_type: 'LISTING',
   reference_id: '110000000001',
   limit: 25,
   offset: 50
 })
+assert.equal(inbox.conversations[0].title, 'About a lens')
 assert.equal(inbox.conversations[0].unread, 2)
 assert.equal(inbox.conversations[0].itemId, '110000000001')
-assert.equal(inbox.conversations[0].startedAt, '2026-12-01T00:00:00.000Z')
+assert.equal(inbox.conversations[0].latestAt, '2026-12-01T00:00:00.000Z')
 assert.equal(inbox.conversations[0].latest.from, 'shop')
 assert.equal(inbox.conversations[0].latest.text.length, 301)
 const thread = await run('read_ebay_conversation', { conversationId: 'c/1' })
@@ -405,7 +404,7 @@ assert.equal(calls[2].params.conversation_type, 'FROM_EBAY')
 assert.deepEqual(
   notice.messages.map(m => m.text),
   [
-    'Your offer was accepted\n\nPay by\u00a0Dec 24 & enjoy.\n\nPay now',
+    'Hi\n\nYour offer was accepted\n\nPay by Dec 24 & enjoy.\n\nPay now',
     'Plain\nnotice'
   ]
 )
