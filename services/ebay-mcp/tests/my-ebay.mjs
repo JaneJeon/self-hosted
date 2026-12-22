@@ -326,6 +326,7 @@ replies = [
         conversationStatus: 'ACTIVE',
         referenceType: 'LISTING',
         referenceId: '110000000001',
+        createdDate: '2026-12-01T00:00:00.000Z',
         unreadCount: 2,
         latestMessage: {
           messageId: 'm1',
@@ -340,7 +341,20 @@ replies = [
   {
     conversationTitle: 'About a lens',
     total: 1,
-    messages: [{ messageId: 'm1', senderUsername: 'shop', messageBody: long }]
+    messages: [
+      { messageId: 'm1', senderUsername: 'shop', messageBody: '1 < 2, <b> ok' }
+    ]
+  },
+  {
+    messages: [
+      {
+        messageBody: `<!DOCTYPE html><html><head><style>.a{color:red}</style></head><body><table>
+          <tr><td><a href="https://rover.example/track"><img src="logo.png" alt="eBay"></a></td></tr>
+          <tr><td><h1>Your offer was accepted</h1><p>Pay by&nbsp;Dec 24 &amp; enjoy.</p>
+          <a href="https://rover.example/pay">Pay now</a></td></tr></table></body></html>`
+      },
+      { messageBody: 'Plain\nnotice' }
+    ]
   }
 ]
 const inbox = await run('list_ebay_conversations', {
@@ -359,15 +373,27 @@ assert.deepEqual(JSON.parse(JSON.stringify(calls[0].params)), {
 })
 assert.equal(inbox.conversations[0].unread, 2)
 assert.equal(inbox.conversations[0].itemId, '110000000001')
+assert.equal(inbox.conversations[0].startedAt, '2026-12-01T00:00:00.000Z')
 assert.equal(inbox.conversations[0].latest.from, 'shop')
 assert.equal(inbox.conversations[0].latest.text.length, 301)
-const thread = await run('read_ebay_conversation', {
-  conversationId: 'c/1',
+const thread = await run('read_ebay_conversation', { conversationId: 'c/1' })
+assert.equal(calls[1].url, `${MESSAGE_URL}/conversation/c%2F1`)
+assert.equal(calls[1].params.conversation_type, 'FROM_MEMBERS')
+assert.equal(thread.messages[0].text, '1 < 2, <b> ok')
+
+// eBay's own notices arrive as HTML emails and are returned as plain text.
+const notice = await run('read_ebay_conversation', {
+  conversationId: 'c2',
   sender: 'ebay'
 })
-assert.equal(calls[1].url, `${MESSAGE_URL}/conversation/c%2F1`)
-assert.equal(calls[1].params.conversation_type, 'FROM_EBAY')
-assert.equal(thread.messages[0].text, long)
+assert.equal(calls[2].params.conversation_type, 'FROM_EBAY')
+assert.deepEqual(
+  notice.messages.map(m => m.text),
+  [
+    'Your offer was accepted\n\nPay by\u00a0Dec 24 & enjoy.\n\nPay now',
+    'Plain\nnotice'
+  ]
+)
 
 // A message goes to one recipient, about one listing.
 reset()

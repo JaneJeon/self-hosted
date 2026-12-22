@@ -19,7 +19,8 @@ RUN git apply --check /tmp/path-variables.patch \
     && git apply /tmp/my-ebay-tools.patch
 COPY my-ebay/ src/service/my-ebay/
 RUN npm ci --ignore-scripts --no-audit --no-fund \
-    && npm install --save-exact --ignore-scripts --no-audit --no-fund fast-xml-parser@5.12.1 \
+    && npm install --save-exact --ignore-scripts --no-audit --no-fund fast-xml-parser@5.12.1 html-to-text@10.0.1 \
+    && npm install --save-dev --save-exact --ignore-scripts --no-audit --no-fund @types/html-to-text@9.0.4 \
     && npm run build \
     && npm prune --omit=dev --ignore-scripts --no-audit --no-fund
 
