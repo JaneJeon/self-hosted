@@ -16,7 +16,8 @@ COPY --from=source /src/src ./
 # Keep GOWA's MCP tool interface while updating the WhatsApp Web client.
 RUN go get go.mau.fi/whatsmeow@v0.0.0-20261124172153-494ae5d707ac \
     && go mod download
-COPY mcp-result-compat.go mcp-result-compat_test.go ./ui/mcp/
+COPY mcp-result-compat.go mcp-result-compat_test.go \
+    mcp-new-chat-guard.go mcp-new-chat-guard_test.go ./ui/mcp/
 RUN sed -i 's/mcp.NewToolResultStructured(/newStructuredResult(/g' \
     ui/mcp/query.go ui/mcp/app.go ui/mcp/group.go \
     && sed -i \
@@ -24,6 +25,10 @@ RUN sed -i 's/mcp.NewToolResultStructured(/newStructuredResult(/g' \
     -e 's/mcp.WithDescription("Retrieve recent chats with optional pagination and search filters.")/mcp.WithDescription(chatsDescription)/' \
     -e 's/mcp.WithDescription("Fetch messages from a specific chat, with optional pagination, search, and time filters.")/mcp.WithDescription(messagesDescription)/' \
     ui/mcp/query.go \
+    && sed -i \
+    's/server.WithToolCapabilities(true),/&\n\t\tserver.WithRecovery(),\n\t\tserver.WithToolHandlerMiddleware(mcp.NewChatGuard(chatStorageRepo)),/' \
+    cmd/mcp.go \
+    && grep -q 'mcp.NewChatGuard(chatStorageRepo)' cmd/mcp.go \
     && go test ./ui/mcp
 RUN go build -ldflags="-w -s" -o /out/whatsapp
 
