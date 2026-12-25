@@ -4,13 +4,66 @@ Streams `mysqldump --all-databases` directly into restic (no intermediate file).
 
 Retention: keep-last 10, daily 7, weekly 5, monthly 12.
 
+Retention only removes dumps tagged `mysql-server:<id>`, where `<id>` is the
+MySQL server's own `@@server_uuid`. One server's dumps count as one history,
+whichever container made them. Everything else in the repository stays:
+
+- Dumps made before this rule. Nothing in them records which server made them,
+  so the job never adopts them by itself.
+- Another server's dumps, even with the same tag, file name and hostname.
+- A previous server's dumps after a move by dump and restore. The new server has
+  its own ID and starts its own history.
+
+To see what retention would do without changing anything, run this here with the
+restic environment from the Restore section:
+
+```bash
+bash backup.sh preview
+```
+
+The next run saves a dump before it cleans up, and that dump takes one place
+under every rule. So the preview's dry run counts one place fewer. What it lists
+is the most that the next cleanup can remove after one new dump.
+
+A run that fails after saving its dump cleans nothing up, and Railway may run it
+again. Every extra dump saved before a cleanup can remove more than the preview
+listed. So run the preview again after a failed run.
+
+To put older dumps, or a previous server's, under this server's retention, tag
+them by hand. Always name the snapshots. With no snapshot ID and no filter,
+`restic tag` changes every snapshot in the repository.
+
+```bash
+restic tag --add mysql-server:<id> <snapshot-id>...
+```
+
+`<id>` is on every dump the job has made since this rule, in `restic snapshots`.
+Then run the preview again to see which of them the next run can remove. Until
+that run, `restic tag --remove mysql-server:<id> <snapshot-id>...` takes them out
+again. Tagging gives a snapshot a new ID, so look the IDs up again first.
+
+A copy of a server's data directory keeps the same ID. Don't back up both the
+original and the copy into one repository, or they remove each other's dumps.
+To give the copy its own ID, delete `auto.cnf` from it before its first start.
+
+Going back to the previous version of this job brings back its rule, which trims
+old snapshots separately for each hostname.
+
 On success, it pings Uptime Kuma's push monitor. If the backup fails silently, the missed ping triggers an alert.
 
 Each restic operation has three attempts. An attempt has a five-minute deadline,
 with 30 seconds to stop before it is killed, and retries start a fresh process
 after ten seconds. Repository errors stay visible in the logs. An exhausted
 operation exits without sending a heartbeat, freeing the next scheduled run.
+Cleanup is two operations, forget and then prune, on every run. A prune that is
+stopped at its deadline is then tried again, and counts as a failure if it never
+finishes.
 The heartbeat has a ten-second connection timeout and a 30-second total deadline.
+
+A run that is killed while restic is working can leave a lock in the repository.
+Later runs then fail with `repository is already locked` and send no heartbeat.
+If it was killed during cleanup, they cannot save a dump either. The lock stays
+until someone runs `restic unlock`, which removes locks older than 30 minutes.
 
 The repository must already exist. Run `restic init` explicitly when provisioning
 a new repository. The job never interprets a network or authentication error as
@@ -111,7 +164,9 @@ python3 services/mysql-backup/test-round-trip.py
 
 The round-trip check creates a disposable MySQL server and local restic
 repository. It restores fixture rows and verifies that a partial dump creates
-neither a new snapshot nor a success heartbeat. GitHub Actions runs both checks
+neither a new snapshot nor a success heartbeat. It also runs the job fifteen
+times against older dumps, another server's dumps and unrelated files, and
+verifies that retention removes only this server's dumps and dumps tagged by hand. GitHub Actions runs both checks
 on native AMD64 Linux for matching pull requests and pushes.
 
 ## Restore
