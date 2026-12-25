@@ -66,6 +66,66 @@ check the producer's logs, stored snapshot, and the real Kuma heartbeat.
 
 The incident record is the Craft [Railway env var breach response Index](https://docs.craft.do/editor/d/53687cd7-874b-cff7-84ed-3a082a04cb77/5f8e4e12-cd52-bc9b-0454-3368f2cb8484).
 
+## When Keycloak's database moves
+
+A dump succeeds on any healthy copy, including one that people no longer sign in with.
+So the job reports success only if the dumped server is the one that sign-in uses. If it
+isn't, or the job can't tell, it still saves the backup, for the other databases, and
+deletes no older ones. Then it exits with an error. Railway may run it again, up to
+three times.
+
+So a Kuma alert for this job no longer always means that the backup failed. Read the
+job's log first. If it says that the backup is saved, look at the sign-in page or at
+which server Keycloak uses. Until that is fixed, every run adds backups and deletes none.
+
+The public sign-out page names the Keycloak process that answers, in a cookie, without
+anyone signing in. Each Keycloak keeps a row with its own name in its database, in
+`JGROUPS_PING`. The job looks for that name in the server it just dumped. So an old
+Keycloak that is still running somewhere doesn't count. The job also reports no success
+if the page is down, or for up to two minutes after Keycloak crashed.
+
+| Setting              | Default                                         | Use                                                                                    |
+| -------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `KEYCLOAK_REALM_URL` | `https://mcp.janejeon.dev/auth/realms/personal` | The realm's public address                                                             |
+| `KEYCLOAK_DATABASE`  | `keycloak`                                      | The database to check. `none` turns the check off, for a server that Keycloak has left |
+
+The check depends on these:
+
+- Run one Keycloak per database. With more, the job never reports success.
+- Leave `KC_CACHE_EMBEDDED_NODE_NAME` unset. It exists from Keycloak 26.8. If an old and a
+  new Keycloak had the same fixed name, the job would report success for both databases.
+- Keep `KEYCLOAK_REALM_URL` on the address people really use. The job visits it once and
+  takes that answer for everyone. While an address can lead to either of two Keycloaks,
+  as in the middle of a DNS change, don't trust a success.
+- Keycloak 27 takes the name out of the cookie, so the job will stop reporting success
+  after that upgrade. Replace this check first.
+
+To move the database:
+
+1. Stop Keycloak. Anything written after the copy starts would be lost. A copy made
+   while it runs can also make the old and the new Keycloak join up as one.
+2. Copy only its database, with `mysqldump --single-transaction --databases keycloak`,
+   and create its account on the new server.
+3. Lock its account on the old server with `ALTER USER ... ACCOUNT LOCK`. A Keycloak
+   that is started on the old copy by mistake then refuses to start, instead of
+   quietly showing old data.
+4. Start Keycloak on the new server. Back that server up with a second copy of this
+   job. Give it its own restic repository, and its own Kuma monitor, because a ping
+   from either job would hide a failure of the other.
+5. Once the second job has reported success, set `KEYCLOAK_DATABASE` to `none` on the
+   first one. Until then the first job alerts every night, as it should. Its dumps still
+   contain the old copy until that is dropped.
+
+To go back, make the same move in the other direction. Keep a dump of the old copy,
+load the new one over it with `--add-drop-database`, and unlock the account. Then swap the
+settings: remove `KEYCLOAK_DATABASE=none` from the job of the server that Keycloak uses
+again, and set it on the other one. A job that keeps `none` reports success without
+checking.
+
+Don't just point Keycloak at the old server. It starts without an error, but everything
+written since the move is missing. No backup job can notice that, because people really
+are using that copy again.
+
 ## Verification
 
 Build the runtime image and run the failure-path checks inside it:

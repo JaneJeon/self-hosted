@@ -100,6 +100,38 @@ run_restic backup \
        -u root \
        --all-databases
 
+# A dump also succeeds on a copy of the sign-in data that nobody uses any more. The public
+# sign-out page names, in a cookie, the Keycloak process that answers people. That process
+# keeps rewriting a row with its name in the database it uses, so its row must be here.
+# It must also be the only recent row, with coord=1. Two Keycloaks that joined up across
+# two databases break one of those, and the page may then name either of them.
+# Otherwise stop here. This backup stays, for the other databases, but doesn't count as a
+# success, and must not push out older ones that did.
+: "${KEYCLOAK_DATABASE:=keycloak}"
+: "${KEYCLOAK_REALM_URL:=https://mcp.janejeon.dev/auth/realms/personal}"
+if [[ "$KEYCLOAK_DATABASE" != none ]]; then
+  serving=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 30 \
+    --output /dev/null --dump-header - \
+    "${KEYCLOAK_REALM_URL}/protocol/openid-connect/logout" | \
+    sed -nE 's/^set-cookie: AUTH_SESSION_ID=[^.;]*\.([^;]+);.*/\1/Ip') || true
+  if [[ -z "$serving" ]]; then
+    log "Can't tell which Keycloak people use: ${KEYCLOAK_REALM_URL} did not name one." \
+      "The backup is saved, but not reported as a success." >&2
+    exit 1
+  fi
+  running=$(timeout --kill-after=30s 5m mysql --ssl-mode=DISABLED --get-server-public-key \
+    -h "${MYSQL_HOST}" -u root --batch --skip-column-names "${KEYCLOAK_DATABASE}" \
+    -e "SELECT CONCAT(name, ' coord=', coord) FROM JGROUPS_PING WHERE last_update > UNIX_TIMESTAMP() - 120") || \
+    running="nothing, because the query failed"
+  if [[ "$running" != "$serving coord=1" ]]; then
+    found=${running//$'\n'/, }
+    log "People reach the Keycloak named ${serving}. Only that one should be running on" \
+      "'${KEYCLOAK_DATABASE}' here, with coord=1. Found: ${found:-none}." \
+      "The backup is saved, but not reported as a success." >&2
+    exit 1
+  fi
+fi
+
 log "Applying retention policy (keep-last 10, daily 7, weekly 5, monthly 12)..."
 # Each run has a new hostname, so group by path to keep this server's dumps as one history.
 run_restic forget --tag "$server_tag" --path /all-databases.sql --group-by paths \

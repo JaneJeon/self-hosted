@@ -143,6 +143,8 @@ try:
             "-e",
             "MYSQL_HOST=mysql-fixture",
             "-e",
+            "KEYCLOAK_DATABASE=none",  # no Keycloak runs on this fixture
+            "-e",
             "MYSQL_ROOT_PASSWORD",
             "-e",
             "B2_ACCOUNT_ID=fixture",

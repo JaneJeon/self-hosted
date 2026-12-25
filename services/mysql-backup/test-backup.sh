@@ -34,14 +34,27 @@ case "$SCENARIO:$operation" in
 esac
 STUB
 
-# Answers the question "what is this MySQL server's ID?"
+# Answers both questions the job asks MySQL: the server's ID, and which
+# Keycloaks have used the sign-in database in the last two minutes.
 cat > "$test_root/bin/mysql" <<'STUB'
 #!/bin/bash
-set -eu
+if [[ "$*" == *'@@server_uuid'* ]]; then
+  case "$SCENARIO" in
+    server_id_failed) echo 'fixture query error' >&2; exit 1 ;;
+    server_id_missing) echo NULL ;;
+    *) echo 11111111-2222-3333-4444-555555555555 ;;
+  esac
+  exit
+fi
+touch "$CASE_DIR/keycloak-check"
+[[ "$*" == *'last_update > UNIX_TIMESTAMP() - 120'* ]] || printf 'crashed-33333 coord=1\n'
 case "$SCENARIO" in
-  server_id_failed) echo 'fixture query error' >&2; exit 1 ;;
-  server_id_missing) echo NULL ;;
-  *) echo 11111111-2222-3333-4444-555555555555 ;;
+  keycloak_elsewhere) printf 'left-behind-22222 coord=1\n' ;;
+  keycloak_stopped) ;;
+  keycloaks_joined) printf 'serving-11111 coord=1\nleft-behind-22222 coord=0\n' ;;
+  keycloak_led_elsewhere) printf 'serving-11111 coord=0\n' ;;
+  database_silent) echo 'fixture query error' >&2; exit 1 ;;
+  *) printf 'serving-11111 coord=1\n' ;;
 esac
 STUB
 
@@ -62,6 +75,14 @@ STUB
 cat > "$test_root/bin/curl" <<'STUB'
 #!/bin/bash
 set -eu
+if [[ "$*" == *https://mcp.janejeon.dev/auth/realms/personal/* ]]; then
+  case "$SCENARIO" in
+    page_down) echo 'fixture network error' >&2; exit 7 ;;
+    page_names_nobody) printf 'HTTP/2 200\r\nset-cookie: AUTH_SESSION_ID=x;Path=/;Secure\r\n\r\n' ;;
+    *) printf 'HTTP/2 200\r\nset-cookie: AUTH_SESSION_ID=x.serving-11111;Path=/;Secure\r\n\r\n' ;;
+  esac
+  exit
+fi
 cat > "$CASE_DIR/heartbeat-config"
 printf '%s\n' "$*" > "$CASE_DIR/curl-arguments"
 touch "$CASE_DIR/heartbeat"
@@ -79,10 +100,12 @@ run_case() {
   export SCENARIO=$1 CASE_DIR="$test_root/$1"
   mkdir -p "$CASE_DIR"
   local exit_code=0 started=$SECONDS
+  unset KEYCLOAK_DATABASE KEYCLOAK_REALM_URL
+  [[ "$SCENARIO" != keycloak_moved_away ]] || export KEYCLOAK_DATABASE=none
   /usr/local/bin/backup > "$CASE_DIR/output" 2>&1 || exit_code=$?
 
   case "$SCENARIO" in
-    success|transient|stalled_once)
+    success|transient|stalled_once|keycloak_moved_away)
       [[ "$exit_code" -eq 0 && -f "$CASE_DIR/heartbeat" ]]
       [[ -f "$CASE_DIR/backup" && -f "$CASE_DIR/forget" ]]
       ;;
@@ -102,6 +125,12 @@ run_case() {
     backup_failed) [[ "$(cat "$CASE_DIR/backup")" == 3 && ! -f "$CASE_DIR/forget" ]] ;;
     server_id_*) [[ ! -f "$CASE_DIR/backup" && ! -f "$CASE_DIR/forget" ]] ;;
     retention_failed) [[ "$(cat "$CASE_DIR/forget")" == 3 ]] ;;
+    # The other databases still need this backup. It must not push out older ones.
+    keycloak_elsewhere|keycloak_stopped|keycloaks_joined|keycloak_led_elsewhere|database_silent|page_*)
+      [[ "$(cat "$CASE_DIR/backup")" == 1 && ! -f "$CASE_DIR/forget" ]]
+      grep -q 'The backup is saved, but not reported as a success' "$CASE_DIR/output"
+      ;;
+    keycloak_moved_away) [[ ! -f "$CASE_DIR/keycloak-check" ]] ;;
   esac
 
   [[ "$((SECONDS - started))" -lt 10 ]]
@@ -134,6 +163,8 @@ fi
 echo "PASS bad_argument (exit $exit_code)"
 
 for scenario in success transient stalled_once stalled missing backup_failed retention_failed heartbeat_failed \
-  server_id_failed server_id_missing; do
+  server_id_failed server_id_missing \
+  keycloak_elsewhere keycloak_stopped keycloaks_joined keycloak_led_elsewhere database_silent \
+  page_down page_names_nobody keycloak_moved_away; do
   run_case "$scenario"
 done
