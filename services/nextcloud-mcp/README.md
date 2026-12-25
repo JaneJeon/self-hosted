@@ -1,12 +1,14 @@
-# Nextcloud calendar MCP
+# Nextcloud MCP
 
-This private backend runs [caldav-mcp](https://github.com/ni-c/caldav-mcp)
-version `0.2.1` behind `mcp-proxy` version `6.7.19`. The proxy serves
-Streamable HTTP on port 8080 at `/mcp`; `/ping` checks the proxy. Restrict the
-backend to private networking and use agentgateway for client authentication.
+This private backend runs
+[nextcloud-mcp-server](https://github.com/cbcoutinho/nextcloud-mcp-server) with
+its calendar and files tools. It serves Streamable HTTP on port 8080 at `/mcp`;
+`/health/live` checks the process. Restrict the backend to private networking and
+use agentgateway for client authentication.
 
 Set `CALDAV_USERNAME` and `CALDAV_PASSWORD` at runtime. The password is a
-Nextcloud app password. `CALDAV_URL` defaults to
+Nextcloud app password, used for both calendars and files. The names come from the
+calendar-only server that ran here before. `NEXTCLOUD_HOST` defaults to
 `https://nextcloud.janejeon.com`. Do not put credentials in build arguments,
 Git, command lines, or logs. A missing credential leaves the backend waiting;
 after injection, deploy through Git. Leading or trailing whitespace is rejected.
@@ -15,41 +17,47 @@ The production password is stored at
 `railway variable set CALDAV_PASSWORD --stdin --skip-deploys --service 'Nextcloud MCP'`
 before pushing the gateway route.
 
-Clients can read and write events and tasks. The entrypoint fixes the tool list:
+## What clients can do
 
-- Reads: `list_calendars`, `list_events`, `get_event`, `search_events`,
-  `get_free_busy`, `list_tasks`, `get_task`.
-- Writes: `create_event`, `update_event`, `move_event`, `delete_event`,
-  `create_task`, `update_task`, `complete_task`, `delete_task`.
+The entrypoint enables two of the server's apps, `calendar` and `webdav`. Clients
+can read and change events, tasks and files. The server's other apps stay off,
+including `sharing`, so clients cannot create share links. Two calendar tools are
+also off: `nc_calendar_manage_calendar` can delete a whole calendar, and
+`nc_calendar_bulk_operations` changes or deletes every event that matches a
+filter. Moving an event to another calendar was only possible through the second
+one, so clients have to create it there and delete the original.
 
-`respond_to_event` stays off because it can email the organizer. Journal tools
-stay off because no calendar here holds journal entries. The server has no tool
-for creating or deleting a calendar.
+- Writing a new file never replaces an existing one, and rewriting a file needs the
+  ETag from reading it. A client can still overwrite on purpose, with `if_match='*'`
+  or with `overwrite` when it moves or copies.
+- Deleting takes one call, asks for no confirmation, and works on whole folders.
+- Nextcloud keeps deleted and overwritten files in its trash, and earlier contents
+  as versions. Clients can list and restore both. Nextcloud removes old ones by its
+  own rules.
+- Nextcloud can email the attendees when an event with `attendees` is created,
+  changed or deleted. Text in a file or an event could try to trick a client into
+  sending something out this way.
+- An event created without `timezone` belongs to no time zone. A task's time without
+  an offset is read as UTC. New events get a reminder 15 minutes before unless the
+  call says otherwise.
 
-`delete_event`, `delete_task`, `move_event`, and an `update_event` that covers a
-whole repeating series take two calls. The first changes nothing and returns a
-`confirm_token` to repeat the call with. This catches a mistaken call. It does not
-prove that a person approved, because the client can send the token by itself. The
-token lives in this process's memory, so keep the service at one replica.
+The app password can have broader access than these MCP tools, so the tool list is
+not a restriction on the credential itself.
 
-Times without an offset are read as UTC unless the call passes `timezone`.
+## Change and test
 
-The entrypoint removes any calendar allowlist, so the upstream discovers calendars
-normally and every calendar the account can write to is writable. The app password
-can have broader access than these MCP tools, so the tool filter is not a
-restriction on the credential itself.
-
-Build and test before pushing:
+`requirements.txt` pins every package with its hash. To upgrade, change the
+version in `requirements.in` and run the command at the top of
+`requirements.txt`. The server releases often, sometimes daily.
 
 ```sh
 docker build -t nextcloud-mcp:test services/nextcloud-mcp
 python3 services/nextcloud-mcp/tests/test-container.py
 ```
 
-The test uses fixture credentials and makes no requests to Nextcloud. A proxy
-health check and tool discovery do not prove that the real account can read
-calendars. After deployment, verify an authenticated read and a create, change and
-delete of a test event through agentgateway. Clients keep the tool list they
-fetched earlier, so refresh the connector after changing the tools.
+The test starts a throwaway Nextcloud and makes no requests to the real one. After
+deployment, verify a read, and a create, change and delete of a test event and a
+test file, through agentgateway. Clients keep the tool list they fetched earlier,
+so refresh the connector after changing the tools.
 Use `https://mcp.janejeon.dev/nextcloud` as the OAuth endpoint in Claude,
 ChatGPT, and Codex. The client signs in to the personal Keycloak realm.
