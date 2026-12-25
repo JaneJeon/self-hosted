@@ -343,9 +343,12 @@ try:
             (s for s in older.values() if s["paths"] == ["/all-databases.sql"]),
             key=lambda s: s["time"],
         )
+        # No two of them share a time. Between snapshots with exactly the same time, restic
+        # keeps a different one from run to run, so no preview could say which one goes.
         chosen = [s for s in dumps if other_server not in s["tags"]][:5]
-        chosen.append(next(s for s in dumps if other_server in s["tags"]))
+        chosen.append([s for s in dumps if other_server in s["tags"]][5])
         chosen = {key(s) for s in chosen}
+        assert len({time for time, _ in chosen}) == 6
         others = {key(s) for s in older.values()} - chosen
 
         def opted_in():
