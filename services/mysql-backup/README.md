@@ -45,6 +45,10 @@ isn't, or the job can't tell, it still saves the backup, for the other databases
 deletes no older ones. Then it exits with an error. Railway may run it again, up to
 three times.
 
+So a Kuma alert for this job no longer always means that the backup failed. Read the
+job's log first. If it says that the backup is saved, look at the sign-in page or at
+which server Keycloak uses. Until that is fixed, every run adds backups and deletes none.
+
 The public sign-out page names the Keycloak process that answers, in a cookie, without
 anyone signing in. Each Keycloak keeps a row with its own name in its database, in
 `JGROUPS_PING`. The job looks for that name in the server it just dumped. So an old
@@ -80,17 +84,18 @@ To move the database:
    job. Give it its own restic repository, and its own Kuma monitor, because a ping
    from either job would hide a failure of the other.
 5. Once the second job has reported success, set `KEYCLOAK_DATABASE` to `none` on the
-   first one. Its dumps still contain the old copy until that is dropped.
+   first one. Until then the first job alerts every night, as it should. Its dumps still
+   contain the old copy until that is dropped.
 
 To go back, make the same move in the other direction. Keep a dump of the old copy,
-load the new one over it with `--add-drop-database`, and unlock the account. Pointing
-Keycloak at the old server without copying shows no error, and everything written since
-the move is missing. The old server's job then reports success, because people really
-are using that copy again.
+load the new one over it with `--add-drop-database`, and unlock the account. Then swap the
+settings: remove `KEYCLOAK_DATABASE=none` from the job of the server that Keycloak uses
+again, and set it on the other one. A job that keeps `none` reports success without
+checking.
 
-After going back, also swap the settings: remove `KEYCLOAK_DATABASE=none` from the job of
-the server that Keycloak uses again, and set it on the other one. A job that keeps `none`
-reports success without checking.
+Don't just point Keycloak at the old server. It starts without an error, but everything
+written since the move is missing. No backup job can notice that, because people really
+are using that copy again.
 
 ## Verification
 
