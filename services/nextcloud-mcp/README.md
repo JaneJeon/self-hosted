@@ -15,11 +15,29 @@ The production password is stored at
 `railway variable set CALDAV_PASSWORD --stdin --skip-deploys --service 'Nextcloud MCP'`
 before pushing the gateway route.
 
-The entrypoint forces read-only mode and exposes only `list_calendars`,
-`list_events`, `get_event`, `search_events`, `get_free_busy`, `list_tasks`,
-and `get_task`. It removes any calendar allowlist so the upstream discovers
-calendars normally. The app password can have broader access than these MCP
-tools, so the tool filter is not a restriction on the credential itself.
+Clients can read and write events and tasks. The entrypoint fixes the tool list:
+
+- Reads: `list_calendars`, `list_events`, `get_event`, `search_events`,
+  `get_free_busy`, `list_tasks`, `get_task`.
+- Writes: `create_event`, `update_event`, `move_event`, `delete_event`,
+  `create_task`, `update_task`, `complete_task`, `delete_task`.
+
+`respond_to_event` stays off because it can email the organizer. Journal tools
+stay off because no calendar here holds journal entries. The server has no tool
+for creating or deleting a calendar.
+
+`delete_event`, `delete_task`, `move_event`, and an `update_event` that covers a
+whole repeating series take two calls. The first changes nothing and returns a
+`confirm_token` to repeat the call with. This catches a mistaken call. It does not
+prove that a person approved, because the client can send the token by itself. The
+token lives in this process's memory, so keep the service at one replica.
+
+Times without an offset are read as UTC unless the call passes `timezone`.
+
+The entrypoint removes any calendar allowlist, so the upstream discovers calendars
+normally and every calendar the account can write to is writable. The app password
+can have broader access than these MCP tools, so the tool filter is not a
+restriction on the credential itself.
 
 Build and test before pushing:
 
@@ -30,6 +48,8 @@ python3 services/nextcloud-mcp/tests/test-container.py
 
 The test uses fixture credentials and makes no requests to Nextcloud. A proxy
 health check and tool discovery do not prove that the real account can read
-calendars. Verify an authenticated read through agentgateway after deployment.
+calendars. After deployment, verify an authenticated read and a create, change and
+delete of a test event through agentgateway. Clients keep the tool list they
+fetched earlier, so refresh the connector after changing the tools.
 Use `https://mcp.janejeon.dev/nextcloud` as the OAuth endpoint in Claude,
 ChatGPT, and Codex. The client signs in to the personal Keycloak realm.
