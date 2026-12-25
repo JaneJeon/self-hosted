@@ -11,6 +11,7 @@ set -eu
 operation=$1
 printf '%s\n' "$operation" >> "$CASE_DIR/calls"
 printf '%s\n' "$*" >> "$CASE_DIR/arguments"
+[[ -z "${RESTIC_HOST:-}" ]] || touch "$CASE_DIR/restic-host-seen"
 count=0
 [[ ! -f "$CASE_DIR/$operation" ]] || read -r count < "$CASE_DIR/$operation"
 count=$((count + 1))
@@ -96,6 +97,8 @@ export MYSQL_HOST=fixture MYSQL_ROOT_PASSWORD=fixture
 export RESTIC_REPOSITORY=fixture RESTIC_PASSWORD=fixture
 export B2_ACCOUNT_ID=fixture B2_ACCOUNT_KEY=fixture
 export HEARTBEAT_URL='http://fixture/api/push/fixture-token?status=up'
+# restic must never see this: it would limit retention to one hostname.
+export RESTIC_HOST=fixture-host
 
 fail() {
   echo "FAIL $SCENARIO: $*" >&2
@@ -149,6 +152,7 @@ run_case() {
     echo "FAIL $SCENARIO: retention ran without the server filter" >&2
     exit 1
   fi
+  [[ ! -f "$CASE_DIR/restic-host-seen" ]] || fail "restic saw RESTIC_HOST"
   ! grep -qx init "$CASE_DIR/calls"
   if [[ -f "$CASE_DIR/curl-arguments" ]]; then
     grep -q -- '--connect-timeout 10 --max-time 30' "$CASE_DIR/curl-arguments"

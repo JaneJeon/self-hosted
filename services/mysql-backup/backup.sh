@@ -3,6 +3,9 @@ set -euo pipefail
 
 log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
 
+# If this were set, restic would limit the preview and retention to that one hostname.
+unset RESTIC_HOST
+
 retention=(--keep-last 10 --keep-daily 7 --keep-weekly 5 --keep-monthly 12)
 
 # `backup preview` shows what retention would do. It changes nothing.
