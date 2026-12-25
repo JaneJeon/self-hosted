@@ -153,15 +153,20 @@ run_case() {
   esac
 
   [[ "$((SECONDS - started))" -lt 10 ]]
-  # Retention must never run without the filter for this server's own dumps.
-  if grep '^forget ' "$CASE_DIR/arguments" | grep -qv "^forget --tag $server $one_history "; then
-    fail "retention ran without the server filter"
-  fi
+  # The job may run these restic commands and no others, with exactly these arguments.
+  # Retention is limited to this server's own dumps, and the policy is the documented one.
+  while read -r line; do
+    case "$line" in
+      'cat config' | prune) ;;
+      "backup --stdin-from-command --stdin-filename all-databases.sql --tag mysql --tag $server -- mysqldump "*) ;;
+      "forget --tag $server $one_history --keep-last 10 --keep-daily 7 --keep-weekly 5 --keep-monthly 12") ;;
+      *) fail "the job ran: restic $line" ;;
+    esac
+  done < "$CASE_DIR/arguments"
   [[ ! -f "$CASE_DIR/restic-host-seen" ]] || fail "restic saw RESTIC_HOST"
-  ! grep -qx init "$CASE_DIR/calls"
   if [[ -f "$CASE_DIR/curl-arguments" ]]; then
     grep -q -- '--connect-timeout 10 --max-time 30' "$CASE_DIR/curl-arguments"
-    ! grep -q fixture-token "$CASE_DIR/curl-arguments"
+    ! grep -q fixture-token "$CASE_DIR/curl-arguments" || fail "the heartbeat token is on curl's command line"
   fi
   if [[ "$SCENARIO" == transient ]]; then
     grep -q 'fixture network error' "$CASE_DIR/output"
