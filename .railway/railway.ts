@@ -201,7 +201,7 @@ export default defineRailway(() => {
       checkSuites: true,
       rootDirectory: '/services/nextcloud-mcp'
     }),
-    healthcheck: '/ping',
+    healthcheck: '/health/live',
     healthcheckTimeout: 180,
     replicas: { 'us-west2': 1 },
     env: {
