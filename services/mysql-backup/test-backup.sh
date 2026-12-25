@@ -31,6 +31,7 @@ case "$SCENARIO:$operation" in
   missing:cat) echo 'fixture repository missing' >&2; exit 10 ;;
   backup_failed:backup) exit 1 ;;
   retention_failed:forget) exit 1 ;;
+  prune_failed:prune) exit 1 ;;
 esac
 STUB
 
@@ -96,6 +97,11 @@ export RESTIC_REPOSITORY=fixture RESTIC_PASSWORD=fixture
 export B2_ACCOUNT_ID=fixture B2_ACCOUNT_KEY=fixture
 export HEARTBEAT_URL='http://fixture/api/push/fixture-token?status=up'
 
+fail() {
+  echo "FAIL $SCENARIO: $*" >&2
+  exit 1
+}
+
 run_case() {
   export SCENARIO=$1 CASE_DIR="$test_root/$1"
   mkdir -p "$CASE_DIR"
@@ -108,6 +114,7 @@ run_case() {
     success|transient|stalled_once|keycloak_moved_away)
       [[ "$exit_code" -eq 0 && -f "$CASE_DIR/heartbeat" ]]
       [[ -f "$CASE_DIR/backup" && -f "$CASE_DIR/forget" ]]
+      [[ -f "$CASE_DIR/prune" ]] || fail "the job reported success without pruning"
       ;;
     heartbeat_failed)
       [[ "$exit_code" -ne 0 && -f "$CASE_DIR/heartbeat" ]]
@@ -124,10 +131,12 @@ run_case() {
       ;;
     backup_failed) [[ "$(cat "$CASE_DIR/backup")" == 3 && ! -f "$CASE_DIR/forget" ]] ;;
     server_id_*) [[ ! -f "$CASE_DIR/backup" && ! -f "$CASE_DIR/forget" ]] ;;
-    retention_failed) [[ "$(cat "$CASE_DIR/forget")" == 3 ]] ;;
+    retention_failed) [[ "$(cat "$CASE_DIR/forget")" == 3 && ! -f "$CASE_DIR/prune" ]] ;;
+    # A prune that fails is tried again, and then the job must not report success.
+    prune_failed) [[ "$(cat "$CASE_DIR/prune")" == 3 ]] || fail "a failed prune was not retried" ;;
     # The other databases still need this backup. It must not push out older ones.
     keycloak_elsewhere|keycloak_stopped|keycloaks_joined|keycloak_led_elsewhere|database_silent|page_*)
-      [[ "$(cat "$CASE_DIR/backup")" == 1 && ! -f "$CASE_DIR/forget" ]]
+      [[ "$(cat "$CASE_DIR/backup")" == 1 && ! -f "$CASE_DIR/forget" && ! -f "$CASE_DIR/prune" ]]
       grep -q 'The backup is saved, but not reported as a success' "$CASE_DIR/output"
       ;;
     keycloak_moved_away) [[ ! -f "$CASE_DIR/keycloak-check" ]] ;;
@@ -162,8 +171,8 @@ if [[ "$exit_code" -ne 2 || -f "$CASE_DIR/calls" ]]; then
 fi
 echo "PASS bad_argument (exit $exit_code)"
 
-for scenario in success transient stalled_once stalled missing backup_failed retention_failed heartbeat_failed \
-  server_id_failed server_id_missing \
+for scenario in success transient stalled_once stalled missing backup_failed retention_failed prune_failed \
+  heartbeat_failed server_id_failed server_id_missing \
   keycloak_elsewhere keycloak_stopped keycloaks_joined keycloak_led_elsewhere database_silent \
   page_down page_names_nobody keycloak_moved_away; do
   run_case "$scenario"

@@ -34,6 +34,9 @@ Each restic operation has three attempts. An attempt has a five-minute deadline,
 with 30 seconds to stop before it is killed, and retries start a fresh process
 after ten seconds. Repository errors stay visible in the logs. An exhausted
 operation exits without sending a heartbeat, freeing the next scheduled run.
+Cleanup is two operations, forget and then prune, on every run. A prune that is
+stopped at its deadline is then tried again, and counts as a failure if it never
+finishes.
 The heartbeat has a ten-second connection timeout and a 30-second total deadline.
 
 A run that is killed while restic is working can leave a lock in the repository.

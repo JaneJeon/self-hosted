@@ -135,7 +135,11 @@ fi
 log "Applying retention policy (keep-last 10, daily 7, weekly 5, monthly 12)..."
 # Each run has a new hostname, so group by path to keep this server's dumps as one history.
 run_restic forget --tag "$server_tag" --path /all-databases.sql --group-by paths \
-  "${retention[@]}" --prune
+  "${retention[@]}"
+# Prune as its own step, on every run. As part of `forget --prune`, a prune that was stopped
+# at the deadline never ran again: the retry found nothing left to forget and skipped it,
+# and the job reported success.
+run_restic prune
 
 log "=== Backup complete ==="
 if [[ -n "${HEARTBEAT_URL:-}" ]]; then
