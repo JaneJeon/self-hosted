@@ -34,9 +34,11 @@ one, so clients have to create it there and delete the original.
 - Nextcloud keeps deleted and overwritten files in its trash, and earlier contents
   as versions. Clients can list and restore both. Nextcloud removes old ones by its
   own rules.
-- Nextcloud can email the attendees when an event with `attendees` is created,
-  changed or deleted. Text in a file or an event could try to trick a client into
-  sending something out this way.
+- Nextcloud emails the attendees of an event. The gateway refuses calls that set
+  `attendees`, so that text in a file or an event cannot trick a client into sending
+  something out this way. Changing or deleting an event that already has attendees
+  can still email them.
+- The gateway refuses requests over about 2 MB, so larger files cannot be written.
 - An event created without `timezone` belongs to no time zone. A task's time without
   an offset is read as UTC. New events get a reminder 15 minutes before unless the
   call says otherwise.
