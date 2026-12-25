@@ -23,8 +23,9 @@ if [[ $# -gt 0 ]]; then
   restic --no-lock snapshots
   listing=$(restic --no-lock snapshots --json)
   # The next run saves a dump before it cleans up, and that dump takes one place under
-  # every rule. So count one place fewer here. A list is then the most that run can remove,
-  # where a dry run with the full counts could list too little.
+  # every rule. So count one place fewer here. A list is then the most that the cleanup can
+  # remove after one new dump, where a dry run with the full counts could list too little.
+  # After two or more new dumps it can remove more than this lists.
   next_run=()
   previous=""
   for word in "${retention[@]}"; do
@@ -39,7 +40,9 @@ if [[ $# -gt 0 ]]; then
     echo
     echo "Retention for ${tag}, dry run."
     echo "It counts one place fewer under every rule, because the next run saves a dump before"
-    echo "it cleans up. So this is the most that the next run can remove:"
+    echo "it cleans up. So this is the most that the next cleanup can remove after one new dump."
+    echo "A run that fails after saving its dump cleans nothing up. Every extra dump saved"
+    echo "before a cleanup can add to this list:"
     restic --no-lock forget --dry-run --tag "$tag" "${next_run[@]}"
   done
   # Count snapshots, not tags: a snapshot can carry two server IDs. Every snapshot's tags

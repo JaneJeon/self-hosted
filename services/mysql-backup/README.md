@@ -23,7 +23,11 @@ bash backup.sh preview
 
 The next run saves a dump before it cleans up, and that dump takes one place
 under every rule. So the preview's dry run counts one place fewer. What it lists
-is the most that the next run can remove.
+is the most that the next cleanup can remove after one new dump.
+
+A run that fails after saving its dump cleans nothing up, and Railway may run it
+again. Every extra dump saved before a cleanup can remove more than the preview
+listed. So run the preview again after a failed run.
 
 To put older dumps, or a previous server's, under this server's retention, tag
 them by hand. Always name the snapshots. With no snapshot ID and no filter,
