@@ -10,6 +10,7 @@ cat > "$test_root/bin/restic" <<'STUB'
 set -eu
 operation=$1
 printf '%s\n' "$operation" >> "$CASE_DIR/calls"
+printf '%s\n' "$*" >> "$CASE_DIR/arguments"
 count=0
 [[ ! -f "$CASE_DIR/$operation" ]] || read -r count < "$CASE_DIR/$operation"
 count=$((count + 1))
@@ -30,6 +31,17 @@ case "$SCENARIO:$operation" in
   missing:cat) echo 'fixture repository missing' >&2; exit 10 ;;
   backup_failed:backup) exit 1 ;;
   retention_failed:forget) exit 1 ;;
+esac
+STUB
+
+# Answers the question "what is this MySQL server's ID?"
+cat > "$test_root/bin/mysql" <<'STUB'
+#!/bin/bash
+set -eu
+case "$SCENARIO" in
+  server_id_failed) echo 'fixture query error' >&2; exit 1 ;;
+  server_id_missing) echo NULL ;;
+  *) echo 11111111-2222-3333-4444-555555555555 ;;
 esac
 STUB
 
@@ -88,10 +100,17 @@ run_case() {
       [[ "$(cat "$CASE_DIR/cat")" == 3 && ! -f "$CASE_DIR/backup" ]]
       ;;
     backup_failed) [[ "$(cat "$CASE_DIR/backup")" == 3 && ! -f "$CASE_DIR/forget" ]] ;;
+    server_id_*) [[ ! -f "$CASE_DIR/backup" && ! -f "$CASE_DIR/forget" ]] ;;
     retention_failed) [[ "$(cat "$CASE_DIR/forget")" == 3 ]] ;;
   esac
 
   [[ "$((SECONDS - started))" -lt 10 ]]
+  # Retention must never run without the filter for this server's own dumps.
+  if grep '^forget ' "$CASE_DIR/arguments" |
+    grep -qv '^forget --tag mysql-server:11111111-2222-3333-4444-555555555555 --path /all-databases.sql '; then
+    echo "FAIL $SCENARIO: retention ran without the server filter" >&2
+    exit 1
+  fi
   ! grep -qx init "$CASE_DIR/calls"
   if [[ -f "$CASE_DIR/curl-arguments" ]]; then
     grep -q -- '--connect-timeout 10 --max-time 30' "$CASE_DIR/curl-arguments"
@@ -103,6 +122,18 @@ run_case() {
   echo "PASS $SCENARIO (exit $exit_code)"
 }
 
-for scenario in success transient stalled_once stalled missing backup_failed retention_failed heartbeat_failed; do
+# A mistyped argument must not start a real run.
+export SCENARIO=bad_argument CASE_DIR="$test_root/bad_argument"
+mkdir -p "$CASE_DIR"
+exit_code=0
+/usr/local/bin/backup --preview > "$CASE_DIR/output" 2>&1 || exit_code=$?
+if [[ "$exit_code" -ne 2 || -f "$CASE_DIR/calls" ]]; then
+  echo "FAIL bad_argument (exit $exit_code)" >&2
+  exit 1
+fi
+echo "PASS bad_argument (exit $exit_code)"
+
+for scenario in success transient stalled_once stalled missing backup_failed retention_failed heartbeat_failed \
+  server_id_failed server_id_missing; do
   run_case "$scenario"
 done
