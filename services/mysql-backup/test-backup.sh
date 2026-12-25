@@ -33,6 +33,10 @@ case "$SCENARIO:$operation" in
   backup_failed:backup) exit 1 ;;
   retention_failed:forget) exit 1 ;;
   prune_failed:prune) exit 1 ;;
+  preview:--no-lock)
+    [[ "$*" != '--no-lock snapshots --json' ]] ||
+      echo '[{"tags":["mysql","mysql-server:11111111-2222-3333-4444-555555555555"],"short_id":"0a1b2c3d"},{"tags":["mysql"],"short_id":"4e5f6a7b"}]'
+    ;;
 esac
 STUB
 
@@ -105,6 +109,9 @@ fail() {
   exit 1
 }
 
+server=mysql-server:11111111-2222-3333-4444-555555555555
+one_history='--path /all-databases.sql --group-by paths'
+
 run_case() {
   export SCENARIO=$1 CASE_DIR="$test_root/$1"
   mkdir -p "$CASE_DIR"
@@ -147,10 +154,8 @@ run_case() {
 
   [[ "$((SECONDS - started))" -lt 10 ]]
   # Retention must never run without the filter for this server's own dumps.
-  if grep '^forget ' "$CASE_DIR/arguments" |
-    grep -qv '^forget --tag mysql-server:11111111-2222-3333-4444-555555555555 --path /all-databases.sql '; then
-    echo "FAIL $SCENARIO: retention ran without the server filter" >&2
-    exit 1
+  if grep '^forget ' "$CASE_DIR/arguments" | grep -qv "^forget --tag $server $one_history "; then
+    fail "retention ran without the server filter"
   fi
   [[ ! -f "$CASE_DIR/restic-host-seen" ]] || fail "restic saw RESTIC_HOST"
   ! grep -qx init "$CASE_DIR/calls"
@@ -169,11 +174,23 @@ export SCENARIO=bad_argument CASE_DIR="$test_root/bad_argument"
 mkdir -p "$CASE_DIR"
 exit_code=0
 /usr/local/bin/backup --preview > "$CASE_DIR/output" 2>&1 || exit_code=$?
-if [[ "$exit_code" -ne 2 || -f "$CASE_DIR/calls" ]]; then
-  echo "FAIL bad_argument (exit $exit_code)" >&2
-  exit 1
-fi
+[[ "$exit_code" -eq 2 && ! -f "$CASE_DIR/calls" ]] || fail "exit $exit_code"
 echo "PASS bad_argument (exit $exit_code)"
+
+# The preview only reads, without taking a lock. Its dry run uses the job's own rule with
+# one place fewer under every count, for the dump that the next run saves first.
+export SCENARIO=preview CASE_DIR="$test_root/preview"
+mkdir -p "$CASE_DIR"
+exit_code=0
+/usr/local/bin/backup preview > "$CASE_DIR/output" 2>&1 || exit_code=$?
+[[ "$exit_code" -eq 0 ]] || fail "exit $exit_code"
+expected="--no-lock snapshots
+--no-lock snapshots --json
+--no-lock forget --dry-run --tag $server $one_history --keep-last 9 --keep-daily 6 --keep-weekly 4 --keep-monthly 11"
+[[ "$(cat "$CASE_DIR/arguments")" == "$expected" ]] || fail "it ran: $(cat "$CASE_DIR/arguments")"
+grep -q '^1 of 2 snapshots have no mysql-server tag' "$CASE_DIR/output" || fail "wrong count"
+[[ ! -f "$CASE_DIR/restic-host-seen" ]] || fail "restic saw RESTIC_HOST"
+echo "PASS preview (exit $exit_code)"
 
 for scenario in success transient stalled_once stalled missing backup_failed retention_failed prune_failed \
   heartbeat_failed server_id_failed server_id_missing \

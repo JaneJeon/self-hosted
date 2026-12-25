@@ -323,7 +323,7 @@ try:
         stored = files()
         preview = run(backup + ["backup", "preview"], timeout=60)
         assert f"24 of {len(now)} snapshots have no mysql-server tag" in preview
-        assert f"Retention for {this_server}, dry run:" in preview and "keep " in preview
+        assert f"Retention for {this_server}, dry run." in preview and "keep " in preview
         assert files() == stored, "the preview changed the repository"
 
         mysql(input=read(run_ids[3]))
@@ -332,13 +332,71 @@ try:
             i for i, s in older.items() if s["paths"] == ["/all-databases.sql"]
         )
         assert read(old_dump).startswith("old ")
+
+        # Older dumps join this server's history only when someone tags them by hand:
+        # here five of the untagged dumps and one of the other server's. Tagging gives a
+        # snapshot a new ID, so follow each one by its time and contents.
+        def key(snapshot):
+            return snapshot["time"], snapshot["tree"]
+
+        dumps = sorted(
+            (s for s in older.values() if s["paths"] == ["/all-databases.sql"]),
+            key=lambda s: s["time"],
+        )
+        chosen = [s for s in dumps if other_server not in s["tags"]][:5]
+        chosen.append(next(s for s in dumps if other_server in s["tags"]))
+        chosen = {key(s) for s in chosen}
+        others = {key(s) for s in older.values()} - chosen
+
+        def opted_in():
+            return [s for s in listing().values() if key(s) in chosen]
+
+        def tag(action):
+            ids = [s["short_id"] for s in opted_in()]
+            run(restic + ["tag", action, this_server] + ids, timeout=30)
+
+        def without_server_tag():
+            tags = [s["tags"] for s in listing().values()]
+            return sum(not any(t.startswith("mysql-server:") for t in ts) for ts in tags)
+
+        def preview_of_removal():
+            text = run(backup + ["backup", "preview"], timeout=60)
+            count = f"{without_server_tag()} of {len(listing())} snapshots have no mysql-server tag"
+            assert count in text, "the preview miscounts snapshots"
+            mine = text.split(f"Retention for {this_server}, dry run.")[1]
+            return mine.split("Retention for")[0].partition("\nremove ")[2]
+
+        tag("--add")
+        assert all(this_server in s["tags"] for s in opted_in()) and len(opted_in()) == 6
+        assert any(s["short_id"] in preview_of_removal() for s in opted_in())
+
+        # Taking the tag off again before the next run undoes it.
+        tag("--remove")
+        run(backup, timeout=90)
+        assert chosen | others <= {key(s) for s in listing().values()}, "the undo failed"
+
+        tag("--add")
+        before = {s["short_id"]: key(s) for s in opted_in()}
+        announced = preview_of_removal()
+        run(backup, timeout=90)
+        left = {key(s) for s in listing().values()}
+        assert others <= left, "retention removed a snapshot that nobody opted in"
+        gone = {i for i, k in before.items() if k not in left}
+        assert gone and len(gone) < len(before), "opting in did not join the history"
+        assert all(i in announced for i in gone), "the preview did not announce a removal"
+        kept = next(s for s in opted_in() if other_server not in s["tags"])
+        assert read(kept["short_id"]).startswith("old ")
+
         run(restic + ["check", "--read-data"], timeout=60)
         print(
             json.dumps(
                 {
-                    "containers_run": len(run_ids),
+                    "containers_run": len(run_ids) + 2,
                     "new_dumps_removed": len(removed),
                     "older_snapshots_kept": len(older),
+                    "opted_in": len(before),
+                    "opted_in_removed": len(gone),
+                    "not_opted_in_kept": len(others),
                 }
             ),
             flush=True,

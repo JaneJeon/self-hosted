@@ -6,7 +6,11 @@ log() { echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] $*"; }
 # If this were set, restic would limit the preview and retention to that one hostname.
 unset RESTIC_HOST
 
-retention=(--keep-last 10 --keep-daily 7 --keep-weekly 5 --keep-monthly 12)
+# Retention for one server's dumps. The preview and the job both use this list, so the
+# preview cannot drift from what the job does. A new deployment has a new hostname, so
+# group by path to keep one server's dumps as one history.
+retention=(--path /all-databases.sql --group-by paths
+  --keep-last 10 --keep-daily 7 --keep-weekly 5 --keep-monthly 12)
 
 # `backup preview` shows what retention would do. It changes nothing.
 # Refuse any other argument, so that a typo cannot start a real backup and cleanup.
@@ -18,14 +22,30 @@ if [[ $# -gt 0 ]]; then
   : "${RESTIC_REPOSITORY:?}" "${RESTIC_PASSWORD:?}"
   restic --no-lock snapshots
   listing=$(restic --no-lock snapshots --json)
+  # The next run saves a dump before it cleans up, and that dump takes one place under
+  # every rule. So count one place fewer here. A list is then the most that run can remove,
+  # where a dry run with the full counts could list too little.
+  next_run=()
+  previous=""
+  for word in "${retention[@]}"; do
+    if [[ "$previous" == --keep-* ]]; then
+      next_run+=("$((word - 1))")
+    else
+      next_run+=("$word")
+    fi
+    previous=$word
+  done
   for tag in $(grep -oE 'mysql-server:[0-9a-fA-F-]{36}' <<< "$listing" | sort -u); do
     echo
-    echo "Retention for ${tag}, dry run:"
-    restic --no-lock forget --dry-run --tag "$tag" --path /all-databases.sql \
-      --group-by paths "${retention[@]}"
+    echo "Retention for ${tag}, dry run."
+    echo "It counts one place fewer under every rule, because the next run saves a dump before"
+    echo "it cleans up. So this is the most that the next run can remove:"
+    restic --no-lock forget --dry-run --tag "$tag" "${next_run[@]}"
   done
-  total=$({ grep -o '"short_id"' <<< "$listing" || true; } | wc -l)
-  owned=$({ grep -oE '"mysql-server:[0-9a-fA-F-]{36}"' <<< "$listing" || true; } | wc -l)
+  # Count snapshots, not tags: a snapshot can carry two server IDs. Every snapshot's tags
+  # end up on one line here. The arithmetic drops the padding that some `wc` add.
+  total=$(( $({ grep -o '"short_id"' <<< "$listing" || true; } | wc -l) ))
+  owned=$(( $({ tr '}' '\n' <<< "$listing" | grep -cE '"mysql-server:[0-9a-fA-F-]{36}"' || true; }) ))
   echo
   echo "$((total - owned)) of ${total} snapshots have no mysql-server tag. This job never removes them."
   echo "The job only cleans up the server it backs up. SELECT @@server_uuid there shows which block that is."
@@ -82,7 +102,7 @@ for attempt in 1 2 3; do
     sleep 10
   fi
 done
-if [[ ! "$server_id" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+if [[ ! "$server_id" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]; then
   log "No usable MySQL server ID. Nothing was backed up." >&2
   exit 1
 fi
@@ -136,9 +156,7 @@ if [[ "$KEYCLOAK_DATABASE" != none ]]; then
 fi
 
 log "Applying retention policy (keep-last 10, daily 7, weekly 5, monthly 12)..."
-# Each run has a new hostname, so group by path to keep this server's dumps as one history.
-run_restic forget --tag "$server_tag" --path /all-databases.sql --group-by paths \
-  "${retention[@]}"
+run_restic forget --tag "$server_tag" "${retention[@]}"
 # Prune as its own step, on every run. As part of `forget --prune`, a prune that was stopped
 # at the deadline never ran again: the retry found nothing left to forget and skipped it,
 # and the job reported success.

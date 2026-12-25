@@ -9,14 +9,10 @@ MySQL server's own `@@server_uuid`. One server's dumps count as one history,
 whichever container made them. Everything else in the repository stays:
 
 - Dumps made before this rule. Nothing in them records which server made them,
-  so the job cannot safely adopt them. To remove one by hand, restore it and
-  check it first, then run `restic forget <snapshot-id> --prune`.
+  so the job never adopts them by itself.
 - Another server's dumps, even with the same tag, file name and hostname.
 - A previous server's dumps after a move by dump and restore. The new server has
   its own ID and starts its own history.
-
-A copy of a server's data directory keeps the same ID. Don't back up both the
-original and the copy into one repository, or they remove each other's dumps.
 
 To see what retention would do without changing anything, run this here with the
 restic environment from the Restore section:
@@ -24,6 +20,27 @@ restic environment from the Restore section:
 ```bash
 bash backup.sh preview
 ```
+
+The next run saves a dump before it cleans up, and that dump takes one place
+under every rule. So the preview's dry run counts one place fewer. What it lists
+is the most that the next run can remove.
+
+To put older dumps, or a previous server's, under this server's retention, tag
+them by hand. Always name the snapshots. With no snapshot ID and no filter,
+`restic tag` changes every snapshot in the repository.
+
+```bash
+restic tag --add mysql-server:<id> <snapshot-id>...
+```
+
+`<id>` is on every dump the job has made since this rule, in `restic snapshots`.
+Then run the preview again to see which of them the next run can remove. Until
+that run, `restic tag --remove mysql-server:<id> <snapshot-id>...` takes them out
+again. Tagging gives a snapshot a new ID, so look the IDs up again first.
+
+A copy of a server's data directory keeps the same ID. Don't back up both the
+original and the copy into one repository, or they remove each other's dumps.
+To give the copy its own ID, delete `auto.cnf` from it before its first start.
 
 Going back to the previous version of this job brings back its rule, which trims
 old snapshots separately for each hostname.
@@ -143,7 +160,9 @@ python3 services/mysql-backup/test-round-trip.py
 
 The round-trip check creates a disposable MySQL server and local restic
 repository. It restores fixture rows and verifies that a partial dump creates
-neither a new snapshot nor a success heartbeat. GitHub Actions runs both checks
+neither a new snapshot nor a success heartbeat. It also runs the job fifteen
+times against older dumps, another server's dumps and unrelated files, and
+verifies that retention removes only this server's dumps and dumps tagged by hand. GitHub Actions runs both checks
 on native AMD64 Linux for matching pull requests and pushes.
 
 ## Restore
