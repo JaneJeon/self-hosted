@@ -23,5 +23,5 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       - name: Build the production image
         run: docker build --platform linux/amd64 -t nextcloud-mcp:test services/nextcloud-mcp
-      - name: Verify tool discovery and read-only behavior
+      - name: Verify tool discovery, reads and writes
         run: python3 services/nextcloud-mcp/tests/test-container.py

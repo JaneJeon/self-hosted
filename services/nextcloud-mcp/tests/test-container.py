@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Exercise the HTTP adapter and tool filter with fixture credentials."""
+"""Exercise the HTTP adapter, tool filter and writes with fixture credentials."""
 
 import http.server
 import json
 import os
 import platform
+import re
 import subprocess
 import threading
 import time
@@ -20,11 +21,31 @@ EXPECTED = {
     "get_free_busy",
     "list_tasks",
     "get_task",
+    "create_event",
+    "update_event",
+    "move_event",
+    "delete_event",
+    "create_task",
+    "update_task",
+    "complete_task",
+    "delete_task",
 }
 
 
 class DAVFixture(http.server.BaseHTTPRequestHandler):
     queries = []
+    stored = {}
+    version = 0
+
+    def etag(self):
+        return f'"v{self.version}"'
+
+    def finish_empty(self, status):
+        self.send_response(status)
+        if self.path in self.stored:
+            self.send_header("ETag", self.etag())
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def reply(self, body):
         self.send_response(207)
@@ -69,9 +90,41 @@ class DAVFixture(http.server.BaseHTTPRequestHandler):
 </d:multistatus>""".encode()
         )
 
+    def do_GET(self):
+        if self.path not in self.stored:
+            self.finish_empty(404)
+            return
+        body = self.stored[self.path]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/calendar; charset=utf-8")
+        self.send_header("ETag", self.etag())
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_PUT(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        exists = self.path in self.stored
+        # A new entry must not overwrite one, and a change must name what it read.
+        guarded = (
+            self.headers.get("If-Match") == self.etag()
+            if exists
+            else self.headers.get("If-None-Match") == "*"
+        )
+        if not guarded:
+            self.finish_empty(412)
+            return
+        self.stored[self.path] = body
+        DAVFixture.version += 1
+        self.finish_empty(204 if exists else 201)
+
     def do_DELETE(self):
         self.queries.append("DELETE")
-        self.send_error(405)
+        if self.headers.get("If-Match") != self.etag():
+            self.finish_empty(412)
+            return
+        self.stored.pop(self.path, None)
+        self.finish_empty(204)
 
     def log_message(self, *args):
         pass
@@ -102,7 +155,7 @@ container = subprocess.check_output(
         "-e",
         "CALDAV_ALLOW_PLAINTEXT=true",
         "-e",
-        "CALDAV_READ_ONLY=false",
+        "CALDAV_READ_ONLY=true",
         "-e",
         "CALDAV_ALLOW_TOOLS=*",
         "-e",
@@ -168,15 +221,18 @@ try:
                 )
             return json.loads(data)
 
-    request(
-        "initialize",
-        {
-            "protocolVersion": "2025-03-26",
-            "capabilities": {},
-            "clientInfo": {"name": "fixture", "version": "1"},
-        },
-        1,
-    )
+    def initialize(ident):
+        return request(
+            "initialize",
+            {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "fixture", "version": "1"},
+            },
+            ident,
+        )
+
+    initialize(1)
     tools = request("tools/list", {}, 2)["result"]["tools"]
     assert {tool["name"] for tool in tools} == EXPECTED
     read = request("tools/call", {"name": "list_calendars", "arguments": {}}, 4)[
@@ -203,15 +259,48 @@ try:
         assert not read.get("isError"), read
         assert read["structuredContent"][field][0]["summary"] == title, read
     assert {"VEVENT", "VTODO"} <= set(DAVFixture.queries)
-    result = request(
-        "tools/call",
-        {"name": "delete_event", "arguments": {"id": "fixture"}},
+
+    def call(ident, tool, arguments):
+        return request("tools/call", {"name": tool, "arguments": arguments}, ident)
+
+    created = call(
         7,
-    )
-    assert "error" in result or result.get("result", {}).get("isError"), result
+        "create_event",
+        {
+            "calendar_id": "/calendar/",
+            "summary": "Written event",
+            "start": "2026-12-04T09:00:00",
+            "timezone": "Asia/Seoul",
+        },
+    )["result"]
+    assert not created.get("isError"), created
+    event = created["structuredContent"]["id"]
+    ((path, body),) = DAVFixture.stored.items()
+    assert b"SUMMARY:Written event" in body, body
+    assert b"DTSTART;TZID=Asia/Seoul:20261204T090000" in body, body
+
+    updated = call(8, "update_event", {"id": event, "summary": "Changed event"})
+    assert not updated["result"].get("isError"), updated
+    assert b"SUMMARY:Changed event" in DAVFixture.stored[path]
+
+    # Deleting takes two calls. The first must change nothing and return a token.
+    asked = call(9, "delete_event", {"id": event})["result"]
+    assert asked.get("isError") and path in DAVFixture.stored, asked
     assert "DELETE" not in DAVFixture.queries
+    token = re.search(r"confirm_token=.*?([0-9a-f]{32})", json.dumps(asked))
+    assert token, asked
+    # A fresh session, because the gateway opens one for every request.
+    session = None
+    initialize(10)
+    deleted = call(11, "delete_event", {"id": event, "confirm_token": token[1]})
+    assert not deleted["result"].get("isError"), deleted
+    assert not DAVFixture.stored
+
+    hidden = call(12, "respond_to_event", {"id": event, "response": "ACCEPTED"})
+    assert "error" in hidden or hidden["result"].get("isError"), hidden
     print(
-        "PASS: /ping, seven read tools, calendar, event and task reads, and delete rejection"
+        f"PASS: /ping, {len(EXPECTED)} tools, calendar, event and task reads, "
+        "event create, change and confirmed delete, and invitation-reply rejection"
     )
 finally:
     subprocess.run(
