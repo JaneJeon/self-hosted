@@ -29,10 +29,13 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+      # Docker would add a second part that says how the image was built. Nobody
+      # reads it, and the registry refused it after the first part had created the
+      # package.
       - name: Build
         run: |
           image=ghcr.io/janejeon/nextcloud-mcp:sha-${GITHUB_SHA::7}
-          docker build --platform linux/amd64 -t "$image" services/nextcloud-mcp
+          docker build --provenance=false --platform linux/amd64 -t "$image" services/nextcloud-mcp
           echo "NEXTCLOUD_MCP_TEST_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Test
         run: python3 services/nextcloud-mcp/tests/test-container.py
