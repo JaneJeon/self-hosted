@@ -1,0 +1,53 @@
+name: Nextcloud MCP image
+
+# Publishes the image for the cluster in the home repository, which names one by
+# its digest and runs exactly that. Railway builds its own and doesn't use it.
+#
+# This isn't a job in nextcloud-mcp.yml, because railway-mcp.yml calls that file,
+# and a called workflow can't have more rights than the one that calls it.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/nextcloud-mcp-image.yml
+  push:
+    branches: [master]
+    paths:
+      - services/nextcloud-mcp/**
+      - .github/workflows/nextcloud-mcp-image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build
+        run: |
+          image=ghcr.io/janejeon/nextcloud-mcp:sha-${GITHUB_SHA::7}
+          docker build --platform linux/amd64 -t "$image" services/nextcloud-mcp
+          echo "NEXTCLOUD_MCP_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Test
+        run: python3 services/nextcloud-mcp/tests/test-container.py
+      - name: Sign in to the registry
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish what was tested
+        if: github.event_name == 'push'
+        run: |
+          docker push "$NEXTCLOUD_MCP_TEST_IMAGE"
+          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$NEXTCLOUD_MCP_TEST_IMAGE")
+          {
+            echo 'For `charts/nextcloud-mcp/values.yaml` in the home repository:'
+            echo
+            echo "    tag: ${NEXTCLOUD_MCP_TEST_IMAGE##*:}@${digest##*@}"
+          } >> "$GITHUB_STEP_SUMMARY"
