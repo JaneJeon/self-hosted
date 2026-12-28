@@ -109,8 +109,7 @@ export default defineRailway(() => {
       RESTIC_REPOSITORY: preserve(),
       RESTIC_PASSWORD: preserve(),
       KUMA_PUSH_PATH: preserve(),
-      HEARTBEAT_URL:
-        'http://${{"Uptime Kuma".RAILWAY_PRIVATE_DOMAIN}}:${{"Uptime Kuma".PORT}}${{KUMA_PUSH_PATH}}'
+      HEARTBEAT_URL: 'https://up.janejeon.dev${{KUMA_PUSH_PATH}}'
     }
   })
 
