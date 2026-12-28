@@ -24,6 +24,8 @@ All services run on Railway in a single project. Each service has its own direct
 | **keycloak-mcp** | Keycloak MCP 0.4.0                 | Restricted identity inspection    | Persistent      |
 | **ebay-mcp**     | Official eBay API MCP 1.1.0        | eBay listing search + own account | Persistent      |
 
+[`images/github-runner`](images/github-runner/Dockerfile) isn't a service. It is what jobs on Jane's own GitHub runners start in. The [home](https://github.com/JaneJeon/home) repository runs them on her cluster.
+
 ### How services connect
 
 ```

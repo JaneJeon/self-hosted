@@ -1,4 +1,13 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>JaneJeon/dev//packages/renovate-config/default.json"]
+  "extends": ["github>JaneJeon/dev//packages/renovate-config/default.json"],
+  "packageRules": [
+    {
+      "description": "GitHub stops sending jobs to a runner 30 days after a newer one is out. And the registry doesn't say when a version came out, so with a minimum age Renovate would wait forever.",
+      "matchPackageNames": ["ghcr.io/actions/actions-runner"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "minimumReleaseAge": null,
+      "automerge": true
+    }
+  ]
 }

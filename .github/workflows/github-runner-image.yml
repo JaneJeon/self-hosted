@@ -1,0 +1,57 @@
+name: GitHub runner image
+
+# Publishes the image that the runners in the home repository start for each job.
+# They always take the newest one, so what is merged here is in use at once.
+on:
+  pull_request:
+    paths:
+      - images/github-runner/**
+      - .github/workflows/github-runner-image.yml
+  push:
+    branches: [master]
+    paths:
+      - images/github-runner/**
+      - .github/workflows/github-runner-image.yml
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/janejeon/github-runner
+
+jobs:
+  image:
+    # Never on the runners themselves: this repository is public, and a broken
+    # image has to be repaired without them.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      # Without a second part that says how the image was built, as in
+      # nextcloud-mcp-image.yml.
+      - name: Build
+        run: docker build --provenance=false --platform linux/amd64 -t "$IMAGE:sha-${GITHUB_SHA::7}" -t "$IMAGE:latest" images/github-runner
+      # With the same limits as on the cluster.
+      - name: Test
+        run: |
+          docker run --rm --user 1001:1001 --cap-drop ALL --security-opt no-new-privileges "$IMAGE:latest" bash -ec '
+            /home/runner/bin/Runner.Listener --version
+            touch /home/runner/file /opt/hostedtoolcache/file
+            printf "int main(void) { return 0; }\n" > /tmp/program.c
+            printf "program:\n\tgcc -o /tmp/program /tmp/program.c -lpthread\n" > /tmp/Makefile
+            make -f /tmp/Makefile
+            /tmp/program
+          '
+      - name: Sign in to the registry
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Publish what was tested
+        if: github.event_name == 'push'
+        run: docker push --all-tags "$IMAGE"
