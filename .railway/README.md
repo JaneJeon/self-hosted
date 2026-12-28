@@ -19,9 +19,10 @@ produces no domain deletion in the verified plan and preserves its live binding.
 
 Represent service dependencies with Railway reference variables. Use private
 domains and the provider's variables so values update together and the canvas
-shows the actual dependency. The gateway references both MCP backends, and
-WhatsApp's heartbeat references Uptime Kuma's private domain and port. Its
-secret push path stays in a separate preserved variable, never in source.
+shows the actual dependency. The gateway references both MCP backends.
+WhatsApp's heartbeat uses Uptime Kuma's public address, because Kuma is leaving
+Railway. Its secret push path stays in a separate preserved variable, never in
+source.
 
 Match the existing dashboard service names in the IaC declarations and check
 that the plan updates those services instead of creating duplicates. References

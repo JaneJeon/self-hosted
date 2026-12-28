@@ -8,6 +8,11 @@
       "matchUpdateTypes": ["minor", "patch"],
       "minimumReleaseAge": null,
       "automerge": true
+    },
+    {
+      "description": "Kuma is moving to the Hetzner cluster (JaneJeon/home). A merged update here would start the stopped one again, and two Kumas would share the same PagerDuty incidents.",
+      "matchFileNames": ["services/uptime-kuma/**"],
+      "enabled": false
     }
   ]
 }

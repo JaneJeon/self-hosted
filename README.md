@@ -44,7 +44,7 @@ Codex, Claude ──▶ agentgateway ──▶ telegram-mcp
                               └──▶ keycloak ──▶ mysql
 ```
 
-Inter-service communication is over Railway's private network (`*.railway.internal`).
+Inter-service communication is over Railway's private network (`*.railway.internal`), except the push heartbeats: they go to Uptime Kuma's public address, `https://up.janejeon.dev`.
 
 Native clients authenticate through Keycloak at `mcp.janejeon.dev/auth` and use
 `/telegram`, `/whatsapp`, `/keycloak`, or `/ebay` on the gateway. Permanent Jane

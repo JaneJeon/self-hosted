@@ -4,7 +4,7 @@ Streams `mysqldump --all-databases` directly into restic (no intermediate file).
 
 Retention: keep-last 10, daily 7, weekly 5, monthly 12.
 
-On success, it pings Uptime Kuma's push monitor. If the backup fails silently, the missed ping triggers an alert.
+On success, it pings Uptime Kuma's push monitor at its public address, `https://up.janejeon.dev`. If the backup fails silently, the missed ping triggers an alert.
 
 Each restic operation has three attempts. An attempt has a five-minute deadline,
 with 30 seconds to stop before it is killed, and retries start a fresh process

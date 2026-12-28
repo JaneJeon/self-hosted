@@ -105,7 +105,7 @@ two consecutive misses, so these show as yellow bars and correctly do not page.
 | `HOME_ADDRESS`       | Yes      | URL-encoded street address (Xfinity format) |
 | `TELEGRAM_BOT_TOKEN` | Yes      | Telegram Bot API token                      |
 | `TELEGRAM_CHAT_ID`   | Yes      | Telegram chat ID for notifications          |
-| `HEARTBEAT_URL`      | No       | Uptime Kuma push monitor URL                |
+| `HEARTBEAT_URL`      | No       | Uptime Kuma push monitor URL (public)       |
 | `SLACK_WEBHOOK_URL`  | No       | Slack incoming webhook, see [Slack](#slack) |
 
 ### Volume
