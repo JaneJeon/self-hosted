@@ -1,5 +1,9 @@
 # Tailscale Subnet Router Networking: Why Containers Can't Talk to Each Other
 
+> This is about private addresses, as they were in April 2026. Since 2026-12-28 the
+> Kuma that was on Railway runs at Hetzner. It and the one on the Home Assistant
+> Green reach each other at public addresses, and don't need any of this.
+
 ## The Setup
 
 My computer (full Tailscale node) can reach both HA and Railway.

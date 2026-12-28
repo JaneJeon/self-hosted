@@ -13,7 +13,6 @@ All services run on Railway in a single project. Each service has its own direct
 | ---------------- | ---------------------------------- | --------------------------------- | --------------- |
 | **mysql**        | `mysql:8.4`                        | Shared MySQL database             | Persistent      |
 | **ghost**        | `ghost`                            | Blog (janejeon.blog)              | Persistent      |
-| **uptime-kuma**  | `louislam/uptime-kuma:2-slim`      | Monitoring & status page          | Persistent      |
 | **hoyolab-auto** | `ghcr.io/torikushiii/hoyolab-auto` | HoYoLab daily check-in            | Persistent      |
 | **mysql-backup** | `mysql:8.4` + restic               | Incremental MySQL backups to B2   | Cron (3 AM UTC) |
 | **Tailscale**    | `tailscale`                        | VPN subnet router                 | Persistent      |
@@ -24,21 +23,22 @@ All services run on Railway in a single project. Each service has its own direct
 | **keycloak-mcp** | Keycloak MCP 0.4.0                 | Restricted identity inspection    | Persistent      |
 | **ebay-mcp**     | Official eBay API MCP 1.1.0        | eBay listing search + own account | Persistent      |
 
+Uptime Kuma, at `up.janejeon.dev`, runs on the Hetzner cluster since 2026-12-28. Its chart and its settings are in the [home](https://github.com/JaneJeon/home) repository. The service of that name on Railway is stopped and kept as the way back. Don't start it, and don't change anything in `services/uptime-kuma`, because a merge there starts it too: [AGENTS.md](AGENTS.md#uptime-kuma-runs-at-hetzner) says why.
+
 [`images/github-runner`](images/github-runner/Dockerfile) isn't a service. It is what jobs on Jane's own GitHub runners start in. The [home](https://github.com/JaneJeon/home) repository runs them on her cluster.
 
 ### How services connect
 
 ```
 ghost ──────────┐
-uptime-kuma ────┤──▶ mysql (mysql.railway.internal:3306)
-mysql-backup ───┘
-                          │
-mysql-backup ─────────────┼──▶ B2 (restic repo)
-                          │
-mysql-backup ─────────────┼──▶ uptime-kuma (push heartbeat on success)
+mysql-backup ───┴──▶ mysql (mysql.railway.internal:3306)
+
+mysql-backup ──────▶ B2 (restic repo)
+
+mysql-backup, xfinity-outage, hoyolab-auto ──▶ Uptime Kuma at Hetzner (push heartbeats)
 
 Codex, Claude ──▶ agentgateway ──▶ telegram-mcp
-                              ├──▶ whatsapp-mcp ──▶ B2 and uptime-kuma
+                              ├──▶ whatsapp-mcp ──▶ B2 and Uptime Kuma at Hetzner
                               ├──▶ keycloak-mcp ──▶ keycloak
                               ├──▶ ebay-mcp ──▶ eBay public APIs
                               └──▶ keycloak ──▶ mysql
@@ -60,7 +60,7 @@ All deploys go through `git push`. Existing services use `railway.json` watch pa
 Railway injects service variables at both build time (as Docker `ARG`s) and runtime (as `ENV`):
 
 - **Build-time ARGs**: Used by `mysql` and `hoyolab-auto` for `envsubst` template rendering during `docker build`
-- **Runtime ENV**: Used by `ghost`, `uptime-kuma`, `mysql-backup` at container start
+- **Runtime ENV**: Used by `ghost`, `mysql-backup` at container start
 
 ## Local Development
 
