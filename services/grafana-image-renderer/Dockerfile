@@ -1,1 +1,1 @@
-FROM grafana/grafana-image-renderer:v5.12.14
+FROM grafana/grafana-image-renderer:v5.12.15
