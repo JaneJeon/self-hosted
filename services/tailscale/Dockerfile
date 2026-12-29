@@ -1,4 +1,4 @@
-FROM tailscale/tailscale:v1.104.7
+FROM tailscale/tailscale:v1.106.6
 
 ARG TS_LOCAL_ADDR_PORT
 ENV TS_LOCAL_ADDR_PORT=$TS_LOCAL_ADDR_PORT
