@@ -5,7 +5,8 @@ The only public Railway entry point is `https://mcp.janejeon.dev`:
 - `/telegram` and `/whatsapp`: private messaging MCP backends.
 - `/keycloak`: the restricted identity management MCP.
 - `/ebay`: the official eBay public API MCP using application credentials.
-- `/nextcloud`: read-only CalDAV access to Nextcloud calendar events and tasks.
+- `/nextcloud`: Nextcloud calendar events, tasks and files, read and write. A call
+  that sets event attendees gets a 403, because Nextcloud would email them.
 - `/auth/realms/personal/` and login assets: Keycloak login and discovery.
 
 Keep both messaging backends and both identity services private. The Keycloak

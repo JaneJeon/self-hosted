@@ -186,6 +186,11 @@ routes:
       authorization:
         rules:
           - 'jwt.sub == "${MCP_ALLOWED_SUB}" && "mcp-use" in jwt.realm_access.roles'
+          # Nextcloud emails an event's attendees, so refuse calls that set any.
+          - deny: >-
+              has(json(request.body).params.arguments.attendees)
+              && json(request.body).params.arguments.attendees != ""
+              && json(request.body).params.arguments.attendees != null
 
   - name: identity-public
     matches:

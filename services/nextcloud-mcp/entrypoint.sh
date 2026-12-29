@@ -1,27 +1,33 @@
 #!/bin/sh
 set -eu
 
-# The backend has no caller authentication; agentgateway owns access control.
-export CALDAV_READ_ONLY=false
-read_tools=list_calendars,list_events,get_event,search_events,get_free_busy,list_tasks,get_task
-write_tools=create_event,update_event,move_event,delete_event,create_task,update_task,complete_task,delete_task
-export CALDAV_ALLOW_TOOLS="$read_tools,$write_tools"
-unset CALDAV_CALENDARS CALDAV_DENY_TOOLS CALDAV_TOKEN
-: "${CALDAV_URL:=https://nextcloud.janejeon.com}"
-export CALDAV_URL
-
 if [ -z "${CALDAV_USERNAME:-}" ] || [ -z "${CALDAV_PASSWORD:-}" ]; then
   echo 'Waiting for Nextcloud credentials' >&2
   while :; do sleep 10; done
 fi
 
-node --input-type=module -e '
-for (const name of ["CALDAV_USERNAME", "CALDAV_PASSWORD"]) {
-  const value = process.env[name];
-  if (!value || value !== value.trim()) {
-    console.error(`${name} is missing or has surrounding whitespace`);
-    process.exit(1);
-  }
-}
-'
-exec "$@"
+for value in "$CALDAV_USERNAME" "$CALDAV_PASSWORD"; do
+  case "$value" in
+    [[:space:]]* | *[[:space:]])
+      echo 'CALDAV_USERNAME or CALDAV_PASSWORD has surrounding whitespace' >&2
+      exit 1
+      ;;
+  esac
+done
+
+export NEXTCLOUD_HOST="${NEXTCLOUD_HOST:-https://nextcloud.janejeon.com}"
+export NEXTCLOUD_USERNAME="$CALDAV_USERNAME" NEXTCLOUD_PASSWORD="$CALDAV_PASSWORD"
+unset CALDAV_USERNAME CALDAV_PASSWORD
+
+# These two can delete a whole calendar, or many events with one filter.
+export MCP_DISABLED_TOOLS=nc_calendar_manage_calendar,nc_calendar_bulk_operations
+export METRICS_ENABLED=false
+
+# The server refuses a request whose Origin header is not listed. The gateway
+# passes on whatever the client sent.
+export MCP_ALLOWED_ORIGINS=https://claude.ai,https://chatgpt.com
+
+# The server has no caller authentication; agentgateway owns access control.
+# An empty host listens on both IPv4 and IPv6.
+exec nextcloud-mcp-server run --host '' --port 8080 \
+  --enable-app calendar --enable-app webdav

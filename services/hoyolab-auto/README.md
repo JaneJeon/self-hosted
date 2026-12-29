@@ -4,15 +4,13 @@ Mounts at `/app/data`.
 
 ## Environment Variables
 
-NOTE: all of the uptime kuma URLs are in forms of `http://${{"Uptime Kuma".RAILWAY_PRIVATE_DOMAIN}}:${{"Uptime Kuma".PORT}}/api/push/<monitor_id>`.
+NOTE: all of the uptime kuma URLs are in forms of `https://up.janejeon.dev/api/push/<push token>`. Use the public address and not Railway's private one, because Kuma is leaving Railway.
 
-DO NOT MANUALLY SET THE DOMAIN, DO NOT WILLY NILLY OVERWRITE THE URLs!
-
-Also you CANNOT have the `https://` prefix if using the Railway private domains like this!
+DO NOT WILLY NILLY OVERWRITE THE URLs! Each one holds its monitor's own push token.
 
 When replacing a push token, preserve its monitor and all settings. Save the
 replacement URL in `Self Hosting/Hoyolab Auto - Railway`, then replace only the
-token in the existing Railway variable, preserving its private HTTP references.
+token in the existing Railway variable.
 Stage all three variables with `--skip-deploys` before deploying through git push.
 Check the real process, login and redemption heartbeat receipts separately;
 calling the push URLs by hand would create false evidence.

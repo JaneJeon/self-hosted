@@ -1,309 +1,285 @@
 #!/usr/bin/env python3
-"""Exercise the HTTP adapter, tool filter and writes with fixture credentials."""
+"""Run the image against a throwaway Nextcloud and use its calendar and files."""
 
-import http.server
 import json
 import os
-import platform
 import re
+import secrets
 import subprocess
-import threading
 import time
 import urllib.error
 import urllib.request
 
 IMAGE = os.environ.get("NEXTCLOUD_MCP_TEST_IMAGE", "nextcloud-mcp:test")
+NEXTCLOUD_IMAGE = "nextcloud:34.0.7-apache"
+RUN = "nextcloud-mcp-test-" + secrets.token_hex(4)
+NEXTCLOUD, MCP = RUN + "-nextcloud", RUN + "-mcp"
+PASSWORD = "Fixture-" + secrets.token_hex(12)
+
+# Deleting a calendar and changing events in bulk stay off, and so does sharing.
 EXPECTED = {
-    "list_calendars",
-    "list_events",
-    "get_event",
-    "search_events",
-    "get_free_busy",
-    "list_tasks",
-    "get_task",
-    "create_event",
-    "update_event",
-    "move_event",
-    "delete_event",
-    "create_task",
-    "update_task",
-    "complete_task",
-    "delete_task",
+    "nc_calendar_" + name
+    for name in (
+        "list_calendars",
+        "create_event",
+        "list_events",
+        "get_event",
+        "update_event",
+        "delete_event",
+        "create_meeting",
+        "get_upcoming_events",
+        "find_availability",
+        "list_todos",
+        "create_todo",
+        "move_todo",
+        "update_todo",
+        "complete_todo",
+        "delete_todo",
+        "search_todos",
+    )
+} | {
+    "nc_webdav_" + name
+    for name in (
+        "list_directory",
+        "read_file",
+        "grep_file",
+        "write_file",
+        "edit_file",
+        "create_directory",
+        "delete_resource",
+        "move_resource",
+        "copy_resource",
+        "search_files",
+        "find_by_name",
+        "find_by_type",
+        "list_favorites",
+        "list_comments",
+        "create_comment",
+        "list_trash",
+        "restore_from_trash",
+        "list_versions",
+        "read_version",
+        "diff_versions",
+        "restore_version",
+        "set_version_label",
+        "list_tags",
+        "get_file_tags",
+        "find_by_tag_name",
+        "tag_file",
+        "untag_file",
+        "view_image",
+        "download_file",
+    )
 }
 
 
-class DAVFixture(http.server.BaseHTTPRequestHandler):
-    queries = []
-    stored = {}
-    version = 0
-
-    def etag(self):
-        return f'"v{self.version}"'
-
-    def finish_empty(self, status):
-        self.send_response(status)
-        if self.path in self.stored:
-            self.send_header("ETag", self.etag())
-        self.send_header("Content-Length", "0")
-        self.end_headers()
-
-    def reply(self, body):
-        self.send_response(207)
-        self.send_header("Content-Type", "application/xml")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_PROPFIND(self):
-        body = b"""<?xml version="1.0" encoding="utf-8"?>
-<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
- <d:response><d:href>/calendar/</d:href><d:propstat><d:prop>
-  <d:resourcetype><d:collection/><c:calendar/></d:resourcetype>
-  <d:displayname>Fixture calendar</d:displayname>
-  <c:supported-calendar-component-set><c:comp name="VEVENT"/><c:comp name="VTODO"/></c:supported-calendar-component-set>
- </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
-</d:multistatus>"""
-        self.reply(body)
-
-    def do_REPORT(self):
-        query = self.rfile.read(int(self.headers["Content-Length"]))
-        if b"VTODO" in query:
-            component = "VTODO"
-            props = "DUE:20261204T170000Z\r\nSUMMARY:Fixture task\r\n"
-        else:
-            component = "VEVENT"
-            props = (
-                "DTSTART:20261204T170000Z\r\nDTEND:20261204T173000Z\r\n"
-                "SUMMARY:Fixture event\r\n"
-            )
-        self.queries.append(component)
-        calendar = (
-            f"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:{component}\r\n"
-            f"UID:sample-{component}\r\nDTSTAMP:20261201T000000Z\r\n"
-            f"{props}END:{component}\r\nEND:VCALENDAR\r\n"
-        )
-        self.reply(
-            f"""<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
- <d:response><d:href>/calendar/sample-{component}.ics</d:href>
- <d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>{calendar}</c:calendar-data>
- </d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>
-</d:multistatus>""".encode()
-        )
-
-    def do_GET(self):
-        if self.path not in self.stored:
-            self.finish_empty(404)
-            return
-        body = self.stored[self.path]
-        self.send_response(200)
-        self.send_header("Content-Type", "text/calendar; charset=utf-8")
-        self.send_header("ETag", self.etag())
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_PUT(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        exists = self.path in self.stored
-        # A new entry must not overwrite one, and a change must name what it read.
-        guarded = (
-            self.headers.get("If-Match") == self.etag()
-            if exists
-            else self.headers.get("If-None-Match") == "*"
-        )
-        if not guarded:
-            self.finish_empty(412)
-            return
-        self.stored[self.path] = body
-        DAVFixture.version += 1
-        self.finish_empty(204 if exists else 201)
-
-    def do_DELETE(self):
-        self.queries.append("DELETE")
-        if self.headers.get("If-Match") != self.etag():
-            self.finish_empty(412)
-            return
-        self.stored.pop(self.path, None)
-        self.finish_empty(204)
-
-    def log_message(self, *args):
-        pass
+def docker(*arguments, **options):
+    return subprocess.run(
+        ["docker", *arguments], check=True, text=True, stdout=subprocess.PIPE, **options
+    ).stdout.strip()
 
 
-fixture = http.server.ThreadingHTTPServer(("0.0.0.0", 0), DAVFixture)
-threading.Thread(target=fixture.serve_forever, daemon=True).start()
-host_mapping = (
-    ["--add-host", "host.docker.internal:host-gateway"]
-    if platform.system() == "Linux"
-    else []
-)
-container = subprocess.check_output(
-    [
-        "docker",
-        "run",
-        "-d",
-        "--rm",
-        "-p",
-        "127.0.0.1::8080",
-        *host_mapping,
-        "-e",
-        "CALDAV_USERNAME=fixture",
-        "-e",
-        "CALDAV_PASSWORD=fixture",
-        "-e",
-        f"CALDAV_URL=http://host.docker.internal:{fixture.server_port}/calendar/",
-        "-e",
-        "CALDAV_ALLOW_PLAINTEXT=true",
-        "-e",
-        "CALDAV_READ_ONLY=true",
-        "-e",
-        "CALDAV_ALLOW_TOOLS=*",
-        "-e",
-        "CALDAV_CALENDARS=",
-        IMAGE,
-    ],
-    text=True,
-).strip()
-try:
-    mapping = subprocess.check_output(
-        ["docker", "port", container, "8080/tcp"], text=True
-    ).strip()
-    base = "http://127.0.0.1:" + mapping.rsplit(":", 1)[1]
-    for _ in range(100):
+def occ(*arguments):
+    return docker("exec", "-u", "www-data", NEXTCLOUD, "php", "occ", *arguments)
+
+
+def wait_for(ready, seconds, what):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
         try:
-            with urllib.request.urlopen(base + "/ping", timeout=1) as response:
-                assert response.status == 200
-            break
-        except (OSError, urllib.error.URLError):
-            time.sleep(0.1)
-    else:
-        raise AssertionError("proxy did not start")
+            if ready():
+                return
+        except (OSError, subprocess.CalledProcessError):
+            pass
+        time.sleep(0.5)
+    raise AssertionError(f"{what} did not start")
 
-    # Test both families inside the container, independent of Docker's published port.
-    subprocess.run(
-        [
-            "docker",
-            "exec",
-            container,
-            "node",
-            "--input-type=module",
-            "-e",
-            "for (const h of ['127.0.0.1', '[::1]']) { "
-            "const r = await fetch(`http://${h}:8080/ping`); "
-            "if (!r.ok) process.exit(1); }",
-        ],
-        check=True,
-    )
+
+def request(method, params):
+    """Send one request in a session of its own, as the gateway does."""
     session = None
-
-    def request(method, params, ident):
-        global session
+    for ident, (name, arguments) in enumerate(
+        (
+            (
+                "initialize",
+                {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {},
+                    "clientInfo": {"name": "fixture", "version": "1"},
+                },
+            ),
+            (method, params),
+        )
+    ):
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
+            "Origin": "https://claude.ai",
         }
         if session:
             headers["Mcp-Session-Id"] = session
-        body = json.dumps(
-            {"jsonrpc": "2.0", "id": ident, "method": method, "params": params}
-        ).encode()
+        body = {"jsonrpc": "2.0", "id": ident, "method": name, "params": arguments}
         with urllib.request.urlopen(
-            urllib.request.Request(base + "/mcp", data=body, headers=headers),
-            timeout=10,
+            urllib.request.Request(
+                base + "/mcp", data=json.dumps(body).encode(), headers=headers
+            ),
+            timeout=30,
         ) as response:
-            session = response.headers.get("Mcp-Session-Id", session)
+            session = response.headers.get("Mcp-Session-Id")
             data = response.read().decode()
-            if data.startswith("event:") or data.startswith("data:"):
-                data = next(
-                    line[5:].strip()
-                    for line in data.splitlines()
-                    if line.startswith("data:")
-                )
-            return json.loads(data)
+    lines = [line[5:] for line in data.splitlines() if line.startswith("data:")]
+    return json.loads(lines[-1] if lines else data)["result"]
 
-    def initialize(ident):
-        return request(
-            "initialize",
-            {
-                "protocolVersion": "2025-03-26",
-                "capabilities": {},
-                "clientInfo": {"name": "fixture", "version": "1"},
-            },
-            ident,
-        )
 
-    initialize(1)
-    tools = request("tools/list", {}, 2)["result"]["tools"]
-    assert {tool["name"] for tool in tools} == EXPECTED
-    read = request("tools/call", {"name": "list_calendars", "arguments": {}}, 4)[
-        "result"
-    ]
-    assert not read.get("isError"), read
-    assert read.get("structuredContent") and read.get("content"), read
-    assert "Fixture calendar" in json.dumps(read), read
-    for ident, tool, field, title in (
-        (5, "list_events", "events", "Fixture event"),
-        (6, "list_tasks", "tasks", "Fixture task"),
-    ):
-        read = request(
-            "tools/call",
-            {
-                "name": tool,
-                "arguments": {
-                    "from": "2026-12-03T00:00:00Z",
-                    "to": "2026-12-06T00:00:00Z",
-                },
-            },
-            ident,
-        )["result"]
-        assert not read.get("isError"), read
-        assert read["structuredContent"][field][0]["summary"] == title, read
-    assert {"VEVENT", "VTODO"} <= set(DAVFixture.queries)
+def call(tool, **arguments):
+    result = request("tools/call", {"name": tool, "arguments": arguments})
+    text = result["content"][0]["text"] if result["content"] else "{}"
+    assert not result.get("isError"), (tool, text)
+    return json.loads(text)
 
-    def call(ident, tool, arguments):
-        return request("tools/call", {"name": tool, "arguments": arguments}, ident)
 
+def refused(tool, **arguments):
+    result = request("tools/call", {"name": tool, "arguments": arguments})
+    assert result.get("isError"), (tool, result)
+    return result["content"][0]["text"]
+
+
+def check_calendar():
+    calendars = json.dumps(call("nc_calendar_list_calendars"))
+    assert '"personal"' in calendars and '"tasks"' in calendars, calendars
+    personal = {"calendar_name": "personal"}
     created = call(
-        7,
-        "create_event",
-        {
-            "calendar_id": "/calendar/",
-            "summary": "Written event",
-            "start": "2026-12-04T09:00:00",
-            "timezone": "Asia/Seoul",
-        },
-    )["result"]
-    assert not created.get("isError"), created
-    event = created["structuredContent"]["id"]
-    ((path, body),) = DAVFixture.stored.items()
-    assert b"SUMMARY:Written event" in body, body
-    assert b"DTSTART;TZID=Asia/Seoul:20261204T090000" in body, body
-
-    updated = call(8, "update_event", {"id": event, "summary": "Changed event"})
-    assert not updated["result"].get("isError"), updated
-    assert b"SUMMARY:Changed event" in DAVFixture.stored[path]
-
-    # Deleting takes two calls. The first must change nothing and return a token.
-    asked = call(9, "delete_event", {"id": event})["result"]
-    assert asked.get("isError") and path in DAVFixture.stored, asked
-    assert "DELETE" not in DAVFixture.queries
-    token = re.search(r"confirm_token=.*?([0-9a-f]{32})", json.dumps(asked))
-    assert token, asked
-    # A fresh session, because the gateway opens one for every request.
-    session = None
-    initialize(10)
-    deleted = call(11, "delete_event", {"id": event, "confirm_token": token[1]})
-    assert not deleted["result"].get("isError"), deleted
-    assert not DAVFixture.stored
-
-    hidden = call(12, "respond_to_event", {"id": event, "response": "ACCEPTED"})
-    assert "error" in hidden or hidden["result"].get("isError"), hidden
-    print(
-        f"PASS: /ping, {len(EXPECTED)} tools, calendar, event and task reads, "
-        "event create, change and confirmed delete, and invitation-reply rejection"
+        "nc_calendar_create_event",
+        title="Written event",
+        description="Kept",
+        start_datetime="2027-01-04T10:00:00",
+        end_datetime="2027-01-04T11:00:00",
+        timezone="Asia/Seoul",
+        **personal,
     )
+    event = {"event_uid": created["uid"], **personal}
+    call("nc_calendar_update_event", title="Changed event", **event)
+    stale = refused("nc_calendar_update_event", title="x", etag='"old"', **event)
+    assert "changed since" in stale, stale
+    read = json.dumps(call("nc_calendar_get_event", **event))
+    for expected in ("Changed event", "Kept", "2027-01-04T10:00:00+09:00"):
+        assert expected in read, read
+    call("nc_calendar_delete_event", **event)
+    refused("nc_calendar_get_event", **event)
+
+    todo = call("nc_calendar_create_todo", calendar_name="tasks", summary="Task")
+    task = {"calendar_name": "tasks", "todo_uid": todo["uid"]}
+    call("nc_calendar_complete_todo", **task)
+    todos = json.dumps(call("nc_calendar_list_todos", calendar_name="tasks"))
+    assert "COMPLETED" in todos, todos
+    call("nc_calendar_delete_todo", **task)
+
+
+def check_files():
+    call("nc_webdav_create_directory", path="Fixture")
+    note = {"path": "Fixture/메모.md"}
+    first = call("nc_webdav_write_file", content="one\ntwo\n", **note)["etag"]
+    # Neither a new file nor a stale change may replace what is there.
+    refused("nc_webdav_write_file", content="clobbered", **note)
+    # Nextcloud keeps one version per second.
+    time.sleep(1.1)
+    edit = {"edits": [{"old_string": "two", "new_string": "three"}]}
+    call("nc_webdav_edit_file", if_match=first, **edit, **note)
+    refused("nc_webdav_write_file", content="stale", if_match=first, **note)
+    assert call("nc_webdav_read_file", **note)["content"] == "one\nthree\n"
+
+    versions = call("nc_webdav_list_versions", **note)["versions"]
+    old = next(item for item in versions if not item["is_current"])
+    call("nc_webdav_restore_version", version_id=old["version_id"], **note)
+    assert call("nc_webdav_read_file", **note)["content"] == "one\ntwo\n"
+
+    moved = {"path": "Fixture/moved.md"}
+    call(
+        "nc_webdav_move_resource",
+        source_path=note["path"],
+        destination_path=moved["path"],
+    )
+    call("nc_webdav_delete_resource", **moved)
+    refused("nc_webdav_read_file", **moved)
+    trash = call("nc_webdav_list_trash")["items"]
+    entry = next(x for x in trash if x["original_location"] == moved["path"])
+    call("nc_webdav_restore_from_trash", entry_id=entry["id"])
+    assert call("nc_webdav_read_file", **moved)["content"] == "one\ntwo\n"
+
+    # A file that a move replaces must be recoverable.
+    call("nc_webdav_write_file", path="Fixture/new.md", content="new")
+    replace = {
+        "source_path": "Fixture/new.md",
+        "destination_path": moved["path"],
+    }
+    assert not call("nc_webdav_move_resource", **replace)["success"]
+    assert call("nc_webdav_move_resource", overwrite=True, **replace)["success"]
+    trash = call("nc_webdav_list_trash")["items"]
+    assert any(x["original_location"] == moved["path"] for x in trash), trash
+
+    pdf = call("nc_webdav_read_file", path="Reasons to use Nextcloud.pdf")
+    assert "Nextcloud" in pdf["content"] and pdf["parsed"], pdf["parse_status"]
+
+
+try:
+    docker("network", "create", RUN)
+    docker(
+        *("run", "-d", "--name", NEXTCLOUD, "--network", RUN),
+        *("-e", "SQLITE_DATABASE=nextcloud", "-e", "NEXTCLOUD_ADMIN_USER=fixture"),
+        *(
+            "-e",
+            "NEXTCLOUD_ADMIN_PASSWORD",
+            "-e",
+            f"NEXTCLOUD_TRUSTED_DOMAINS={NEXTCLOUD}",
+        ),
+        NEXTCLOUD_IMAGE,
+        env={**os.environ, "NEXTCLOUD_ADMIN_PASSWORD": PASSWORD},
+    )
+    wait_for(lambda: "installed: true" in occ("status"), 180, "Nextcloud")
+    status = "curl -sf http://localhost/status.php"
+    wait_for(lambda: docker("exec", NEXTCLOUD, *status.split()), 60, "Nextcloud's web")
+    occ("dav:create-calendar", "fixture", "tasks")
+    docker(
+        *("run", "-d", "--name", MCP, "--network", RUN, "-p", "127.0.0.1::8080"),
+        *("-e", "CALDAV_USERNAME=fixture", "-e", "CALDAV_PASSWORD"),
+        *("-e", f"NEXTCLOUD_HOST=http://{NEXTCLOUD}"),
+        IMAGE,
+        env={**os.environ, "CALDAV_PASSWORD": PASSWORD},
+    )
+    base = "http://" + docker("port", MCP, "8080/tcp").splitlines()[0]
+    wait_for(
+        lambda: urllib.request.urlopen(base + "/health/live", timeout=2).status == 200,
+        60,
+        "the MCP server",
+    )
+    # Railway reaches the container over IPv4 or IPv6. Some test hosts lack IPv6.
+    docker(
+        *("exec", MCP, "python", "-c"),
+        "import os, urllib.request as r\n"
+        "ipv6 = os.path.exists('/proc/net/if_inet6')\n"
+        "for h in ['127.0.0.1'] + ['[::1]'] * ipv6: r.urlopen(f'http://{h}:8080/health/live', timeout=5)",
+    )
+
+    tools = {tool["name"] for tool in request("tools/list", {})["tools"]}
+    assert tools == EXPECTED, tools ^ EXPECTED
+    for hidden in ("nc_calendar_bulk_operations", "nc_share_create"):
+        assert re.search("unknown tool", refused(hidden), re.I)
+    check_calendar()
+    check_files()
+    print(f"PASS: health check, {len(EXPECTED)} tools, calendar, tasks and files")
+except BaseException:
+    subprocess.run(["docker", "logs", "--tail", "40", MCP], check=False)
+    raise
 finally:
     subprocess.run(
-        ["docker", "rm", "-f", container], stdout=subprocess.DEVNULL, check=False
+        ["docker", "rm", "-fv", MCP, NEXTCLOUD],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
     )
-    fixture.shutdown()
+    subprocess.run(
+        ["docker", "network", "rm", RUN],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )

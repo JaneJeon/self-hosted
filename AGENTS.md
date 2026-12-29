@@ -245,7 +245,7 @@ Because the render happens at start-up, the value comes from the container's
 runtime environment — which is exactly why a stale env snapshot on a cached
 redeploy produces a correct-looking variable and a wrong-looking app.
 
-### Runtime ENV (ghost, uptime-kuma, mysql-backup)
+### Runtime ENV (ghost, mysql-backup)
 
 Railway also injects variables as runtime `ENV` into running containers. No `ARG` declarations needed in the Dockerfile for these.
 
@@ -295,10 +295,27 @@ restic forget --keep-daily 7 --prune      # apply retention
 restic unlock                             # break stale locks
 ```
 
-## Uptime Kuma v2
+## Uptime Kuma runs at Hetzner
 
-- `UPTIME_KUMA_DB_TYPE` must be `"mariadb"` even when using MySQL 8.4 — it's the driver name, not the DB engine
-- The `2-slim` image has no embedded database; it requires external MySQL
+Since 2026-12-28 the live Kuma, at `https://up.janejeon.dev`, runs on the Hetzner
+cluster with its database in a SQLite file. Its chart, settings and restore steps
+are in JaneJeon/home, `terraform/clusters/hetzner/kubernetes`. Services on Railway
+send their heartbeats to that public address.
+
+The Railway service `Uptime Kuma` is stopped, not deleted. Its database is still in
+MySQL as it was at the move. **Never start it while the one at Hetzner runs.**
+PagerDuty knows an incident by the monitor's number, which is the same in both, so
+each would close the other's incidents.
+
+- Any change under `services/uptime-kuma/` starts it, because Railway deploys what
+  is merged there. Renovate skips that folder for the same reason.
+- To go back: stop the one at Hetzner, point `up.janejeon.dev` at Railway again,
+  then redeploy the Railway service. It knows nothing that happened after the move.
+- Kuma's check of the MySQL database itself is paused, because Hetzner can't reach
+  Railway's private network. The blog uses that MySQL, so its check stands in.
+
+Rules for its monitors:
+
 - Push monitors (`/api/push/<token>?status=up&msg=OK&ping=`) are used for cron health monitoring — the cron pings ONLY on success, so a missed ping triggers an alert
 
 ### hoyolab-auto: three credential monitors, and what to do when one pages
